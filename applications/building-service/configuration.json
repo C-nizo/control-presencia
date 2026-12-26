@@ -1,0 +1,5 @@
+{
+  "port": 8072,
+  "node": "building-1",
+  "database": "data/buildings.db"
+}
