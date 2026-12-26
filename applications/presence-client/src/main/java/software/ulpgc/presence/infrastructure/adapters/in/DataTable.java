@@ -21,7 +21,7 @@ import java.util.stream.IntStream;
 
 class DataTable<T> extends JTable {
     private static final int ROW_HEIGHT = 34;
-    private static final int MINIMUM_WIDTH = 116;
+    private static final int MINIMUM_WIDTH = 145;
     private final Function<T, List<String>> cells;
     private List<T> items = List.of();
     private Map<String, Color> highlights = Map.of();
