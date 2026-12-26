@@ -82,7 +82,7 @@ class DataTable<T> extends JTable {
         TableColumn fitted = getColumnModel().getColumn(column);
         int header = widthOf(getTableHeader().getDefaultRenderer(), fitted.getHeaderValue(), column);
         fitted.setPreferredWidth(Math.max(width, header));
-        fitted.setMinWidth(Math.min(MINIMUM_WIDTH, Math.max(width, header)));
+        fitted.setMinWidth(column == getColumnCount() - 1 ? 0 : Math.min(MINIMUM_WIDTH, Math.max(width, header)));
     }
 
     private int widthOf(TableCellRenderer renderer, Object value, int column) {
