@@ -12,15 +12,17 @@ El proyecto está en construcción. Este documento crece con cada incremento y s
 
 ## Módulos
 
+- `applications/employee-service`: empleados, con alta, consulta y baja.
+- `applications/building-service`: edificios donde se ficha, con alta, consulta y baja.
 - `applications/presence-service`: horas trabajadas, estados e incidencias. De momento sólo contiene el dominio.
-- `applications/schedule-service`: horarios, asignaciones y turnos esperados. De momento sólo contiene el dominio.
+- `applications/schedule-service`: horarios, asignaciones, festivos y turnos esperados.
 - `applications/tracking-service`: servicio web de fichajes. De momento sólo ofrece la comprobación de estado `GET /health`.
 - `message-broker`: configuración de ActiveMQ Classic 6.2.0.
 
 
 ## Modelo de horarios
 
-El dominio está en `applications/schedule-service`, sin HTTP ni base de datos. Todavía no se puede ejecutar como servicio.
+El dominio está en `applications/schedule-service`, separado de HTTP y de la base de datos.
 
 | Tipo | Ejemplo | Clase |
 |---|---|---|
@@ -78,7 +80,17 @@ classDiagram
         +assign(Assignment, AssignmentHistory) AssignmentHistory
     }
     class ExpectedShiftCalculator {
-        +shiftsIn(Period, AssignmentHistory) List~ExpectedShift~
+        +shiftsIn(Period, AssignmentHistory, HolidayCalendar) List~ExpectedShift~
+    }
+    class HolidayCalendar {
+        <<record>>
+        +keeps(ExpectedShift, NamedSchedule) boolean
+    }
+    class NamedSchedule {
+        <<record>>
+        id
+        name
+        worksOnHolidays
     }
     class ShiftPlanner {
         +plan(Schedule, Period) List~ExpectedShift~
@@ -107,13 +119,15 @@ classDiagram
     ScheduleAssigner ..> AssignmentHistory
     ExpectedShiftCalculator ..> AssignmentHistory
     ExpectedShiftCalculator --> ShiftPlanner
+    ExpectedShiftCalculator ..> HolidayCalendar
+    NamedSchedule *-- Schedule
     ShiftPlanner ..> Schedule
     ShiftPlanner ..> ExpectedShift : crea
 ```
 
 - **Tramo** (`TimeSlot`): hora de inicio y fin. Si el fin no es posterior al inicio, termina al día siguiente.
 - **Turno** (`Shift`): un tramo con su tipo, `REGULAR` o `GUARD`.
-- **Horario** (`Schedule`): indica los turnos de una fecha. Añadir un tipo de horario es añadir una clase.
+- **Horario** (`Schedule`): indica los turnos de una fecha. Añadir un tipo de horario es añadir una clase y su formato JSON; el compilador señala dónde falta.
 - **Asignación** (`Assignment`): une una persona y un horario durante un periodo. Las dos fechas están incluidas y el final puede quedar abierto.
 - **Turno esperado** (`ExpectedShift`): un turno en una fecha concreta, con instantes de inicio y fin.
 
@@ -126,10 +140,18 @@ classDiagram
 - Consultar a una persona sin asignaciones produce `NO_ASSIGNED_SCHEDULE`; consultar fechas sin asignación, `DATE_OUT_OF_ASSIGNMENT`.
 - Los cambios de hora cuentan: en Canarias, la noche del 27 al 28 de marzo de 2027 un turno de 22:00 a 06:00 dura 7 h, y la del 30 al 31 de octubre, 9 h.
 
+### Festivos
+
+- Un festivo suspende los turnos ordinarios que empiezan ese día.
+- Las guardias se mantienen siempre.
+- Un horario con `worksOnHolidays` mantiene también sus turnos ordinarios, como el de un hospital abierto todo el año.
+- Un turno nocturno que empieza la víspera no se suspende, aunque termine en festivo.
+- Al cambiar de horario, los solapes se comprueban sin contar los festivos: si después se quita uno, no aparecen turnos solapados.
+
 ### Límites
 
 - Los horarios se asignan a personas, no a grupos.
-- No hay festivos ni excepciones de calendario.
+- Los festivos son comunes a todos los edificios. Añadir o quitar uno pasado cambia los cálculos de ese día.
 
 ## Cálculo de presencia
 
@@ -246,6 +268,73 @@ El estado describe sólo el momento de la consulta. Quien no acudió a un turno 
 
 - Una pausa dentro de un turno reduce las horas, pero no genera incidencia.
 - Una entrada sin salida en un día sin turno no genera `MISSING_CLOCK_OUT`.
+
+## Contratos HTTP
+
+Las peticiones y respuestas usan JSON. Cada respuesta indica en `X-Node` la instancia que la atendió, y `GET /health` comprueba el estado.
+
+### employee-service y building-service
+
+`building-service` ofrece las mismas operaciones en `/buildings`, con los errores `BUILDING_NOT_FOUND` y `BUILDING_ALREADY_EXISTS`.
+
+| Operación | Cuerpo | Respuesta | Errores |
+|---|---|---|---|
+| `POST /employees` | `{"id":"U101","name":"Ada Example"}` | 201 `{"id":"U101","name":"Ada Example","active":true}` | 400 `INVALID_REQUEST`, 409 `EMPLOYEE_ALREADY_EXISTS` |
+| `GET /employees` | — | 200 `{"employees":[...]}` | — |
+| `GET /employees/{id}` | — | 200 empleado | 404 `EMPLOYEE_NOT_FOUND` |
+| `DELETE /employees/{id}` | — | 204 | 404 `EMPLOYEE_NOT_FOUND` |
+
+El identificador tiene entre 2 y 20 mayúsculas, números o guiones. Dar de baja no borra: queda `active` a `false`, se conserva la fecha y el identificador no se reutiliza.
+
+### schedule-service
+
+| Operación | Cuerpo o parámetros | Respuesta | Errores |
+|---|---|---|---|
+| `POST /schedules` | Horario | 201 horario con `id` | 400 `INVALID_REQUEST` |
+| `GET /schedules` | — | 200 `{"schedules":[...]}` | — |
+| `GET /schedules/{id}` | — | 200 horario | 404 `SCHEDULE_NOT_FOUND` |
+| `POST /schedules/assignments` | `{"employeeId":"U101","scheduleId":"...","from":"2027-01-04","to":"2027-01-31"}`, con `to` opcional | 201 asignación con `id` | 404 `EMPLOYEE_NOT_FOUND`, `SCHEDULE_NOT_FOUND`; 409 `EMPLOYEE_INACTIVE`, `ASSIGNMENT_OVERLAP`, `SHIFT_OVERLAP`, `ASSIGNMENT_CONFLICT`; 503 `SERVICE_UNAVAILABLE` |
+| `GET /schedules/assignments` | `employeeId` | 200 `{"assignments":[...]}` | 400 |
+| `PUT /schedules/assignments/{id}/end` | `{"date":"2027-01-31"}` | 200 asignación | 404 `ASSIGNMENT_NOT_FOUND`, 409 `DATE_OUT_OF_ASSIGNMENT` |
+| `GET /schedules/expected` | `employeeId`, `from`, `to`, hasta 400 días | 200 `{"shifts":[{"date":"2027-01-04","type":"REGULAR","start":"2027-01-04T08:00:00Z","end":"2027-01-04T16:00:00Z"}]}` | 409 `NO_ASSIGNED_SCHEDULE`, `DATE_OUT_OF_ASSIGNMENT` |
+| `POST /schedules/holidays` | `{"date":"2027-01-06","name":"Epifanía"}` | 201 festivo | 409 `HOLIDAY_ALREADY_EXISTS` |
+| `GET /schedules/holidays` | — | 200 `{"holidays":[...]}` | — |
+| `DELETE /schedules/holidays/{date}` | — | 204 | 404 `HOLIDAY_NOT_FOUND` |
+
+Los datos incompletos o con formato incorrecto producen siempre 400 `INVALID_REQUEST`. Los errores tienen la forma `{"error":"SCHEDULE_NOT_FOUND"}`. `ASSIGNMENT_CONFLICT` indica que otra asignación de la misma persona se guardó a la vez; basta con repetir la petición.
+
+Un ejemplo de cada tipo de horario:
+
+```json
+{"name":"Oficina","type":"CONTINUOUS","workdays":["MONDAY","TUESDAY","WEDNESDAY","THURSDAY","FRIDAY"],"slots":[{"start":"08:00","end":"16:00"}]}
+```
+
+```json
+{"name":"Tienda","type":"SPLIT","workdays":["MONDAY","TUESDAY","WEDNESDAY","THURSDAY","FRIDAY","SATURDAY"],"slots":[{"start":"09:00","end":"13:00"},{"start":"16:00","end":"20:00"}]}
+```
+
+```json
+{"name":"Hospital","type":"ROTATING","worksOnHolidays":true,"cycleStart":"2027-01-04","cycle":[{"type":"REGULAR","start":"22:00","end":"06:00"},{"type":"REGULAR","start":"22:00","end":"06:00"},{"type":"REST"},{"type":"GUARD","start":"08:00","end":"08:00"},{"type":"REST"},{"type":"REST"}]}
+```
+
+## Ejecutar los servicios
+
+Cada servicio recibe la ruta de su fichero de configuración, con puerto, identificador de instancia y base de datos. Los comandos se lanzan desde la raíz del proyecto, cada uno en su terminal:
+
+```shell
+mvn package
+java -jar applications/employee-service/target/employee-service-1.0-SNAPSHOT.jar applications/employee-service/configuration.json
+java -jar applications/building-service/target/building-service-1.0-SNAPSHOT.jar applications/building-service/configuration.json
+java -jar applications/schedule-service/target/schedule-service-1.0-SNAPSHOT.jar applications/schedule-service/configuration.json
+```
+
+| Servicio | Puerto | Base de datos |
+|---|---|---|
+| `employee-service` | 8071 | `data/employees.db` |
+| `building-service` | 8072 | `data/buildings.db` |
+| `schedule-service` | 8073 | `data/schedules.db` |
+
+`schedule-service` consulta a `employee-service` por HTTP al asignar un horario; su dirección y la zona horaria también están en la configuración. Cada servicio crea su base de datos SQLite y sólo accede a la suya. La carpeta `data/` no se publica.
 
 ## Pruebas
 
