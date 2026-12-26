@@ -31,6 +31,7 @@ public class InMemoryEmployeeStore implements EmployeeStore {
 
     @Override
     public boolean deactivate(EmployeeId id, Instant instant) {
-        return employees.computeIfPresent(id, (key, employee) -> employee.deactivated(instant)) != null;
+        return employees.computeIfPresent(id, (key, employee) ->
+                new Employee(key, employee.name(), Optional.of(employee.deactivatedAt().orElse(instant)))) != null;
     }
 }

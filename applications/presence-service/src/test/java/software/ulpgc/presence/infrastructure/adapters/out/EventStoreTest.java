@@ -36,7 +36,7 @@ class EventStoreTest {
         assertTrue(store.add(event("event-3", "U102", 1)));
         assertTrue(store.add(entry));
         assertEquals(new EventHistory(EMPLOYEE, List.of(entry, exit)), store.findHistoryOf(EMPLOYEE));
-        assertEquals(EventHistory.of(new EmployeeId("U999")), store.findHistoryOf(new EmployeeId("U999")));
+        assertEquals(new EventHistory(new EmployeeId("U999"), List.of()), store.findHistoryOf(new EmployeeId("U999")));
     }
 
     @ParameterizedTest

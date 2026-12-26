@@ -8,10 +8,6 @@ public record Employee(EmployeeId id, EmployeeName name, Optional<Instant> deact
         return new Employee(new EmployeeId(id), new EmployeeName(name), Optional.empty());
     }
 
-    public Employee deactivated(Instant instant) {
-        return new Employee(id, name, Optional.of(deactivatedAt.orElse(instant)));
-    }
-
     public boolean active() {
         return deactivatedAt.isEmpty();
     }

@@ -8,10 +8,6 @@ class Notice extends WrappingText {
         super(name, width, Font.PLAIN, 14, Theme.MUTED);
     }
 
-    void clear() {
-        show("", Theme.MUTED);
-    }
-
     void progress(String text) {
         show(text, Theme.MUTED);
     }

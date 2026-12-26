@@ -31,11 +31,6 @@ class Form extends JPanel {
         return this;
     }
 
-    Form compact(JComponent component) {
-        place(component, 10, GridBagConstraints.NONE);
-        return this;
-    }
-
     Form actions(FlatButton... buttons) {
         JPanel row = Theme.transparent(new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0)));
         for (FlatButton button : buttons) {

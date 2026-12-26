@@ -90,7 +90,7 @@ class HttpServicesTest {
         response = "{\"complete\":true,\"incidents\":[" + JUSTIFIED + "," + LATE + ",\"justified\":false}]}";
         Justification justification = new Justification("Médico", Instant.parse("2027-01-07T12:00:00Z"));
         List<Incident> incidents = List.of(late(Optional.of(justification)), late(Optional.empty()));
-        assertEquals(new Answer<>(incidents, true), service().findIncidents("U101", Period.of(DAY), IncidentFilter.none()).join());
+        assertEquals(new Answer<>(incidents, true), service().findIncidents("U101", Period.of(DAY), new IncidentFilter(Optional.empty(), Optional.empty())).join());
         assertEquals("GET /api/presence/U101/incidents?from=2027-01-04&to=2027-01-04", request);
         service().findIncidents("U101", Period.of(DAY), new IncidentFilter(Optional.of(Incident.Type.ABSENCE), Optional.of(false))).join();
         assertEquals("GET /api/presence/U101/incidents?from=2027-01-04&to=2027-01-04&type=ABSENCE&justified=false", request);

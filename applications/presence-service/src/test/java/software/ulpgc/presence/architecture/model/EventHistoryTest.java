@@ -18,39 +18,33 @@ class EventHistoryTest {
 
     @Test
     void pairsEntriesWithTheirExits() {
-        EventHistory history = EventHistory.of(ALICE).with(firstIn).with(firstOut).with(secondIn);
+        EventHistory history = historyOf(ALICE, List.of(firstIn, firstOut, secondIn));
         assertEquals(List.of(stay("2027-01-04T08:00", "2027-01-04T12:00"), openStay("2027-01-04T13:00")), history.stays());
         assertTrue(history.isComplete());
     }
 
     @Test
-    void ignoresARepeatedEvent() {
-        EventHistory history = EventHistory.of(ALICE).with(firstIn).with(firstOut);
-        assertEquals(history, history.with(firstIn));
-    }
-
-    @Test
     void givesTheSameResultWhateverTheArrivalOrder() {
-        EventHistory ordered = EventHistory.of(ALICE).with(firstIn).with(firstOut).with(secondIn);
-        assertEquals(ordered, EventHistory.of(ALICE).with(secondIn).with(firstOut).with(firstIn));
+        EventHistory ordered = historyOf(ALICE, List.of(firstIn, firstOut, secondIn));
+        assertEquals(ordered, historyOf(ALICE, List.of(secondIn, firstOut, firstIn)));
     }
 
     @Test
     void stopsBeforeAMissingEventAndRecoversWhenItArrives() {
-        EventHistory incomplete = EventHistory.of(ALICE).with(firstIn).with(secondIn);
+        EventHistory incomplete = historyOf(ALICE, List.of(firstIn, secondIn));
         assertFalse(incomplete.isComplete());
         assertEquals(List.of(openStay("2027-01-04T08:00")), incomplete.stays());
-        EventHistory recovered = incomplete.with(firstOut);
+        EventHistory recovered = historyOf(ALICE, List.of(firstIn, secondIn, firstOut));
         assertTrue(recovered.isComplete());
         assertEquals(2, recovered.stays().size());
     }
 
     @Test
     void waitsForTheFirstEvent() {
-        EventHistory history = EventHistory.of(ALICE).with(firstOut);
+        EventHistory history = historyOf(ALICE, List.of(firstOut));
         assertFalse(history.isComplete());
         assertEquals(List.of(), history.stays());
-        assertTrue(EventHistory.of(ALICE).isComplete());
+        assertTrue(historyOf(ALICE, List.of()).isComplete());
     }
 
     @Test
@@ -64,8 +58,8 @@ class EventHistoryTest {
 
     @Test
     void rejectsEventsOfAnotherEmployee() {
-        EventHistory history = EventHistory.of(ALICE).with(firstIn);
-        assertThrows(IllegalArgumentException.class, () -> history.with(eventOf(BOB, 1, "2027-01-04T08:01", Type.IN)));
+        List<TrackingEvent> mixed = List.of(firstIn, eventOf(BOB, 1, "2027-01-04T08:01", Type.IN));
+        assertThrows(IllegalArgumentException.class, () -> new EventHistory(ALICE, mixed));
     }
 
     private EventHistory historyOf(EmployeeId employee, List<TrackingEvent> received) {

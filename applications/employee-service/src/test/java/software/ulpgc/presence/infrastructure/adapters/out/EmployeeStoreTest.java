@@ -53,7 +53,7 @@ class EmployeeStoreTest {
         assertTrue(store.deactivate(first.id(), DEACTIVATION));
         assertTrue(store.deactivate(first.id(), DEACTIVATION.plusSeconds(60)));
         assertFalse(store.deactivate(second.id(), DEACTIVATION));
-        assertEquals(Optional.of(first.deactivated(DEACTIVATION)), store.find(first.id()));
+        assertEquals(Optional.of(new Employee(first.id(), first.name(), Optional.of(DEACTIVATION))), store.find(first.id()));
         assertFalse(store.add(first));
     }
 

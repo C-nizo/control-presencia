@@ -5,7 +5,6 @@ import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.ResolverStyle;
-import java.util.Optional;
 
 class DateField extends JTextField {
     private static final DateTimeFormatter FORMAT = DateTimeFormatter.ofPattern("dd/MM/uuuu").withResolverStyle(ResolverStyle.STRICT);
@@ -31,9 +30,5 @@ class DateField extends JTextField {
         } catch (DateTimeException e) {
             throw new InvalidInputException("Escribe la fecha con día, mes y año. Por ejemplo, 04/01/2027.");
         }
-    }
-
-    Optional<LocalDate> optionalDate() {
-        return getText().isBlank() ? Optional.empty() : Optional.of(date());
     }
 }
