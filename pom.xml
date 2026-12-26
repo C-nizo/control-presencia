@@ -8,6 +8,7 @@
     <packaging>pom</packaging>
 
     <modules>
+        <module>applications/schedule-service</module>
         <module>applications/tracking-service</module>
     </modules>
 
