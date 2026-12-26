@@ -263,6 +263,14 @@ class PresenceServiceTest {
         return shifts.stream().filter(shift -> period.contains(shift.date())).toList();
     }
 
+    @Test
+    void doesNotBlameTheRequestForAnInternalFailureWhileJustifying() throws Exception {
+        start((employee, period) -> {
+            throw new IllegalArgumentException("Invalid shift");
+        }, "2027-01-04T18:00");
+        assertFailure(500, "INTERNAL_ERROR", justify(LATE + ",\"reason\":\"Medical appointment\"}"));
+    }
+
     private void start(ScheduleService schedules, String now) {
         Clock clock = Clock.fixed(at(now), ZoneOffset.UTC);
         PresenceEvaluator evaluator = new PresenceEvaluator(schedules, ZoneId.of("Atlantic/Canary"), Duration.ofMinutes(5), clock);

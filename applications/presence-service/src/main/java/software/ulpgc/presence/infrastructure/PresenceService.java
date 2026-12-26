@@ -44,11 +44,12 @@ public class PresenceService {
 
     private void addOperations(RoutesConfig routes) {
         JsonPresenceSerializer serializer = new JsonPresenceSerializer();
+        IncidentJustifier justifier = new IncidentJustifier(evaluator, justifications);
         routes.get("/presence/{employeeId}/status", OperationEndPoint.use(new RetrieveStatusOperation(events, evaluator, serializer))::execute);
         routes.get("/presence/{employeeId}/summary", OperationEndPoint.use(new SummarizePresenceOperation(events, evaluator, justifications, serializer))::execute);
         routes.get("/presence/{employeeId}/incidents", OperationEndPoint.use(new ListIncidentsOperation(events, evaluator, justifications, serializer))::execute);
         routes.get("/presence/{employeeId}/events", OperationEndPoint.use(new ListEventsOperation(events, evaluator, serializer))::execute);
-        routes.post("/presence/{employeeId}/justifications", OperationEndPoint.use(new JustifyIncidentOperation(events, new IncidentJustifier(evaluator, justifications, clock), serializer))::execute);
+        routes.post("/presence/{employeeId}/justifications", OperationEndPoint.use(new JustifyIncidentOperation(events, justifier, serializer, clock))::execute);
     }
 
     private void addFailures(RoutesConfig routes, FailureEndPoint failures) {

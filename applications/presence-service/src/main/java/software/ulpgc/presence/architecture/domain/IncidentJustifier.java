@@ -8,24 +8,18 @@ import software.ulpgc.presence.architecture.model.Justification;
 import software.ulpgc.presence.architecture.model.Period;
 import software.ulpgc.presence.architecture.ports.out.JustificationStore;
 
-import java.time.Clock;
-
 public class IncidentJustifier {
     private final PresenceEvaluator evaluator;
     private final JustificationStore justifications;
-    private final Clock clock;
 
-    public IncidentJustifier(PresenceEvaluator evaluator, JustificationStore justifications, Clock clock) {
+    public IncidentJustifier(PresenceEvaluator evaluator, JustificationStore justifications) {
         this.evaluator = evaluator;
         this.justifications = justifications;
-        this.clock = clock;
     }
 
-    public Justification justify(EventHistory history, Incident incident, String reason) {
-        Justification justification = new Justification(history.employee(), incident, reason, clock.instant());
-        if (!isCurrent(history, incident)) throw new OperationException(Failure.INCIDENT_NOT_FOUND);
+    public void justify(EventHistory history, Justification justification) {
+        if (!isCurrent(history, justification.incident())) throw new OperationException(Failure.INCIDENT_NOT_FOUND);
         if (!justifications.add(justification)) throw new OperationException(Failure.INCIDENT_ALREADY_JUSTIFIED);
-        return justification;
     }
 
     private boolean isCurrent(EventHistory history, Incident incident) {
