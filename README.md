@@ -15,7 +15,8 @@ El proyecto está en construcción. Este documento crece con cada incremento y s
 - `applications/admin-client`: aplicación de escritorio para administración.
 - `applications/employee-service`: empleados, con alta, consulta y baja.
 - `applications/building-service`: edificios donde se ficha, con alta, consulta y baja.
-- `applications/presence-service`: recibe los fichajes y calcula horas, estado e incidencias.
+- `applications/presence-client`: aplicación de escritorio para consultar la presencia y justificar incidencias.
+- `applications/presence-service`: recibe los fichajes y calcula horas, estado e incidencias, y guarda sus justificaciones.
 - `applications/schedule-service`: horarios, asignaciones, festivos y turnos esperados.
 - `applications/tracking-client`: aplicación de escritorio para fichar.
 - `applications/tracking-service`: fichajes de entrada y salida, normales y manuales, y estado de cada persona.
@@ -26,7 +27,7 @@ El proyecto está en construcción. Este documento crece con cada incremento y s
 
 ```mermaid
 flowchart LR
-    client["admin-client y tracking-client"]
+    client["Aplicaciones de escritorio"]
     subgraph docker["Docker"]
         nginx["NGINX :8070<br/>entrada y balanceo"]
         consul["Consul :8510<br/>registro y salud"]
@@ -422,6 +423,24 @@ Cada incidencia es una clase `IncidentRule`; añadir otra no modifica las existe
 
 El estado describe sólo el momento de la consulta. Quien no acudió a un turno aparece como `LATE` mientras dura y como `OFF_DUTY` cuando termina; la falta queda registrada como incidencia `ABSENCE` de ese día.
 
+### Justificar una incidencia
+
+Una incidencia se puede justificar con un motivo. Es la aportación propia del proyecto.
+
+- La incidencia original no se borra ni se modifica: sigue apareciendo, marcada como justificada, con el motivo y el momento en que se registró.
+- La justificación se guarda en su propia tabla. No cambia los fichajes, las horas ni la desviación.
+- Sólo se justifica una incidencia que exista, y una sola vez. El motivo no se puede cambiar después.
+- Se asocia a la incidencia exacta: persona, tipo, día, inicio y duración. Si un fichaje posterior la cambia, por ejemplo una ausencia que pasa a ser un retraso, la nueva aparece sin justificar.
+
+```mermaid
+flowchart LR
+    operation["JustifyIncidentOperation"] --> justifier["IncidentJustifier"]
+    justifier -->|"¿existe la incidencia?"| evaluator["PresenceEvaluator"]
+    justifier -->|"guarda el motivo"| store(["JustificationStore"])
+    evaluator --> events[("events")]
+    store --> justifications[("justifications")]
+```
+
 ### Límites del cálculo
 
 - Una pausa dentro de un turno reduce las horas, pero no genera incidencia.
@@ -429,10 +448,11 @@ El estado describe sólo el momento de la consulta. Quien no acudió a un turno 
 
 ## Aplicaciones de escritorio
 
-Son dos aplicaciones Swing independientes. Se comunican sólo por HTTP con la entrada pública y no conocen las bases de datos ni el broker.
+Son tres aplicaciones Swing independientes. Se comunican sólo por HTTP con la entrada pública y no conocen las bases de datos ni el broker.
 
 - **`tracking-client`** simula el punto de fichaje de un edificio, fijado en su configuración. La persona escribe su identificador, ve si consta dentro o fuera y ficha. Siempre se registra la hora del servidor.
 - **`admin-client`** gestiona empleados, edificios, horarios de los tres tipos, asignaciones, festivos y fichajes manuales con fecha y hora.
+- **`presence-client`** consulta el estado actual, las horas, las incidencias y los fichajes de una persona en un día o periodo. Filtra las incidencias por tipo y situación, y permite justificarlas.
 
 ```mermaid
 flowchart LR
@@ -445,11 +465,11 @@ flowchart LR
     http -->|"HTTP y JSON"| nginx["NGINX"]
 ```
 
-`admin-client` sigue la misma estructura, con un puerto por cada servicio que utiliza. Las peticiones son asíncronas y no bloquean la ventana.
+`admin-client` y `presence-client` siguen la misma estructura, con un puerto por cada servicio que utilizan. Las peticiones son asíncronas y no bloquean la ventana.
 
 ### Si no llega la confirmación de un fichaje
 
-Un rechazo, como fichar dos entradas seguidas, asegura que no se ha guardado nada. En cambio, si se corta la conexión o el servidor falla, no se sabe. En ese caso, los dos clientes:
+Un rechazo, como fichar dos entradas seguidas, asegura que no se ha guardado nada. En cambio, si se corta la conexión o el servidor falla, no se sabe. En ese caso, las dos aplicaciones que fichan:
 
 1. Avisan y desactivan los botones de fichar.
 2. Consultan los fichajes en `tracking-service`, que es quien los guarda. No usan `presence-service`, porque puede ir por detrás.
@@ -458,13 +478,12 @@ Un rechazo, como fichar dos entradas seguidas, asegura que no se ha guardado nad
 
 Si el primer envío llegara tarde, después de repetirlo, `tracking-service` rechazaría el segundo, porque no admite dos entradas ni dos salidas seguidas.
 
-En las demás operaciones de administración, un resultado dudoso avisa y vuelve a cargar la lista.
+En las demás operaciones, como administrar o justificar, un resultado dudoso avisa y vuelve a cargar la lista.
 
 ### Límites de las aplicaciones
 
-- No hay inicio de sesión: quien abre un cliente puede fichar por otra persona o administrar.
+- No hay inicio de sesión: quien abre un cliente puede fichar por otra persona, administrar o justificar. La justificación no guarda quién la registró.
 - Los horarios no se editan ni se borran; se crea otro y se cambia la asignación.
-- La pantalla de horarios partidos ofrece dos tramos, aunque el servicio admite más.
 
 ## Contratos HTTP
 
@@ -535,17 +554,30 @@ Un ejemplo de cada tipo de horario:
 |---|---|---|
 | `GET /presence/{employeeId}/status` | — | 200 `{"complete":true,"status":"PRESENT"}` |
 | `GET /presence/{employeeId}/summary` | `from`, `to` | 200 horas esperadas, trabajadas y desviación, en total y por día |
-| `GET /presence/{employeeId}/incidents` | `from`, `to` y `type` opcional | 200 `{"complete":true,"incidents":[...]}` |
+| `GET /presence/{employeeId}/incidents` | `from`, `to`; `type` y `justified` opcionales | 200 `{"complete":true,"incidents":[...]}` |
 | `GET /presence/{employeeId}/events` | `from`, `to` | 200 `{"complete":true,"events":[...]}` |
+| `POST /presence/{employeeId}/justifications` | Incidencia y motivo, en el cuerpo | 201 incidencia justificada |
 
 Errores: 400 `INVALID_REQUEST`; 404 `EMPLOYEE_NOT_FOUND`; 409 `NO_ASSIGNED_SCHEDULE`, `DATE_OUT_OF_ASSIGNMENT`; 503 `SERVICE_UNAVAILABLE`. `events` no consulta los horarios, así que sólo produce el primero y devuelve una lista vacía si no conoce a la persona. `complete` es `false` mientras falte por llegar algún evento intermedio.
 
 Si el periodo no comparte ningún día con una asignación, la respuesta es `DATE_OUT_OF_ASSIGNMENT`. Un turno nocturno pertenece al día en que empieza: la última noche de una asignación se consulta con esa fecha, y mientras dura, el estado sigue disponible después de medianoche.
 
+Para justificar se envían los datos de la incidencia tal como se consultaron y un motivo de hasta 200 caracteres:
+
+```json
+{"type":"LATE_ARRIVAL","date":"2027-01-04","start":"2027-01-04T08:00:00Z","duration":"PT20M","reason":"Cita médica"}
+```
+
+Además de los errores anteriores, puede responder 404 `INCIDENT_NOT_FOUND` o 409 `INCIDENT_ALREADY_JUSTIFIED`. Una incidencia justificada tiene esta forma:
+
+```json
+{"type":"LATE_ARRIVAL","date":"2027-01-04","start":"2027-01-04T08:00:00Z","duration":"PT20M","justified":true,"justification":{"reason":"Cita médica","ts":"2027-01-07T12:00:00Z"}}
+```
+
 Las duraciones usan el formato ISO 8601: `PT7H40M` son 7 h 40 min. Un resumen de un día:
 
 ```json
-{"complete":true,"expected":"PT8H","worked":"PT7H40M","deviation":"PT-20M","days":[{"date":"2027-01-04","finished":true,"expected":"PT8H","worked":"PT7H40M","deviation":"PT-20M","incidents":[{"type":"LATE_ARRIVAL","date":"2027-01-04","start":"2027-01-04T08:00:00Z","duration":"PT20M"}]}]}
+{"complete":true,"expected":"PT8H","worked":"PT7H40M","deviation":"PT-20M","days":[{"date":"2027-01-04","finished":true,"expected":"PT8H","worked":"PT7H40M","deviation":"PT-20M","incidents":[{"type":"LATE_ARRIVAL","date":"2027-01-04","start":"2027-01-04T08:00:00Z","duration":"PT20M","justified":false}]}]}
 ```
 
 ## Ejecutar los servicios
@@ -580,6 +612,7 @@ Por último, las aplicaciones de escritorio:
 ```shell
 java -jar applications/admin-client/target/admin-client-1.0-SNAPSHOT.jar applications/admin-client/configuration.json
 java -jar applications/tracking-client/target/tracking-client-1.0-SNAPSHOT.jar applications/tracking-client/configuration.json
+java -jar applications/presence-client/target/presence-client-1.0-SNAPSHOT.jar applications/presence-client/configuration.json
 ```
 
 El punto de fichaje está configurado para el edificio `A20`, que hay que crear antes en `admin-client` junto con algún empleado.
