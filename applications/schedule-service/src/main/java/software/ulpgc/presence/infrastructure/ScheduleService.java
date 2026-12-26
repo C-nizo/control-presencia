@@ -57,7 +57,8 @@ public class ScheduleService {
         routes.post("/schedules/assignments", endPoint(new AssignScheduleOperation(employees, assignments, new ScheduleAssigner(calculator), serializer))::execute);
         routes.get("/schedules/assignments", endPoint(new ListAssignmentsOperation(assignments, serializer))::execute);
         routes.put("/schedules/assignments/{assignmentId}/end", endPoint(new EndAssignmentOperation(assignments, serializer))::execute);
-        routes.get("/schedules/expected", endPoint(new CalculateExpectedShiftsOperation(employees, assignments, holidays, calculator, new JsonExpectedShiftSerializer()))::execute);
+        Operation expectedShifts = new CalculateExpectedShiftsOperation(employees, assignments, holidays, calculator, new JsonExpectedShiftSerializer());
+        routes.get("/schedules/expected", endPoint(expectedShifts)::execute);
     }
 
     private void addHolidayOperations(RoutesConfig routes) {

@@ -106,7 +106,8 @@ public class JsonScheduleSerializer implements ScheduleSerializer, ScheduleDeser
         return Optional.ofNullable(value).orElseThrow(() -> new IllegalArgumentException("Missing schedule data"));
     }
 
-    private record ScheduleView(String id, String name, String type, boolean worksOnHolidays, List<String> workdays, List<SlotView> slots, String cycleStart, List<CycleDayView> cycle) {
+    private record ScheduleView(String id, String name, String type, boolean worksOnHolidays,
+                                List<String> workdays, List<SlotView> slots, String cycleStart, List<CycleDayView> cycle) {
     }
 
     private record SlotView(String start, String end) {

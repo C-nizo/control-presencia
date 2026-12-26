@@ -25,7 +25,8 @@ public class CalculateExpectedShiftsOperation implements Operation {
     private final ExpectedShiftCalculator calculator;
     private final ExpectedShiftSerializer serializer;
 
-    public CalculateExpectedShiftsOperation(EmployeeService employees, AssignmentStore assignments, HolidayStore holidays, ExpectedShiftCalculator calculator, ExpectedShiftSerializer serializer) {
+    public CalculateExpectedShiftsOperation(EmployeeService employees, AssignmentStore assignments, HolidayStore holidays,
+                                            ExpectedShiftCalculator calculator, ExpectedShiftSerializer serializer) {
         this.employees = employees;
         this.assignments = assignments;
         this.holidays = holidays;

@@ -1,7 +1,7 @@
 package software.ulpgc.presence.architecture.model;
 
-import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Stream;
 
 public record EmployeeTrack(String employeeId, List<TrackingEvent> events) {
     public boolean isInside() {
@@ -9,9 +9,7 @@ public record EmployeeTrack(String employeeId, List<TrackingEvent> events) {
     }
 
     public EmployeeTrack with(TrackingEvent event) {
-        List<TrackingEvent> updated = new ArrayList<>(events);
-        updated.add(event);
-        return new EmployeeTrack(employeeId, List.copyOf(updated));
+        return new EmployeeTrack(employeeId, Stream.concat(events.stream(), Stream.of(event)).toList());
     }
 
     public boolean hasRecordedSince(EmployeeTrack before, Clocking clocking) {

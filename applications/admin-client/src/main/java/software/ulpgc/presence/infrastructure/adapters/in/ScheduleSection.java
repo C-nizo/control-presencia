@@ -57,6 +57,11 @@ class ScheduleSection extends Section {
 
     private static List<String> cellsOf(SavedSchedule saved) {
         Schedule schedule = saved.schedule();
-        return List.of(schedule.name(), ScheduleText.typeOf(schedule.plan()), ScheduleText.describe(schedule.plan()), schedule.worksOnHolidays() ? "Trabaja" : "Descansa");
+        return List.of(
+                schedule.name(),
+                ScheduleText.typeOf(schedule.plan()),
+                ScheduleText.describe(schedule.plan()),
+                schedule.worksOnHolidays() ? "Trabaja" : "Descansa"
+        );
     }
 }

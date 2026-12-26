@@ -38,7 +38,8 @@ public class HttpScheduleService implements ScheduleService {
         }
     }
 
-    private record ScheduleView(String id, String name, String type, boolean worksOnHolidays, List<DayOfWeek> workdays, List<SlotView> slots, String cycleStart, List<CycleDayView> cycle) {
+    private record ScheduleView(String id, String name, String type, boolean worksOnHolidays,
+                                List<DayOfWeek> workdays, List<SlotView> slots, String cycleStart, List<CycleDayView> cycle) {
         static ScheduleView of(Schedule schedule) {
             return switch (schedule.plan()) {
                 case SchedulePlan.Continuous plan -> weekly(schedule, "CONTINUOUS", plan.workdays(), List.of(plan.slot()));
