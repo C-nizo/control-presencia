@@ -132,6 +132,22 @@ class AdminViewTest {
     }
 
     @Test
+    void createsSplitSchedulesWithMoreThanTwoSlots() throws Exception {
+        open("Horarios");
+        choose("type", 1);
+        type("name", "Restaurant");
+        assertFalse(onScreen(() -> find("remove-slot").isEnabled()));
+        click("add-slot");
+        click("add");
+        assertTrue(textOf("form-notice").startsWith("Escribe las horas"));
+        type("slot-3-start", "21:00");
+        type("slot-3-end", "23:00");
+        click("add");
+        waitUntil(() -> rows("schedules") == 1);
+        assertEquals(new SchedulePlan.Split(WEEKDAYS, List.of(slot(9, 13), slot(16, 20), slot(21, 23))), services.schedules.getFirst().schedule().plan());
+    }
+
+    @Test
     void explainsInvalidTimesWithoutSendingThem() throws Exception {
         open("Horarios");
         type("slot-start", "25:00");

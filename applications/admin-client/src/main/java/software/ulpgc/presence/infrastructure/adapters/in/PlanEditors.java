@@ -41,24 +41,30 @@ class PlanEditors {
 
     private static class Split extends PlanEditor {
         private final DayPicker days = new DayPicker();
-        private final SlotFields morning = new SlotFields("morning", "09:00", "13:00");
-        private final SlotFields afternoon = new SlotFields("afternoon", "16:00", "20:00");
+        private final RowsEditor<SlotFields> slots = new RowsEditor<>("slot", "Añadir tramo", 2, Split::slotFields);
 
         Split() {
             super("Partido");
-            add(column(Theme.labelFor("Días laborables", days), days, Theme.labelFor("Primer tramo", morning), morning,
-                    Theme.labelFor("Segundo tramo", afternoon), afternoon));
+            add(column(Theme.labelFor("Días laborables", days), days, Theme.labelFor("Tramos", slots), slots));
         }
 
         @Override
         SchedulePlan plan() {
-            return new SchedulePlan.Split(days.selectedDays(), List.of(morning.slot(), afternoon.slot()));
+            return new SchedulePlan.Split(days.selectedDays(), slots.rows().stream().map(SlotFields::slot).toList());
+        }
+
+        private static SlotFields slotFields(int number) {
+            return switch (number) {
+                case 1 -> new SlotFields("slot-1", "09:00", "13:00");
+                case 2 -> new SlotFields("slot-2", "16:00", "20:00");
+                default -> new SlotFields("slot-" + number, "", "");
+            };
         }
     }
 
     private static class Rotating extends PlanEditor {
         private final DateField start;
-        private final CycleEditor cycle = new CycleEditor();
+        private final RowsEditor<CycleDayFields> cycle = new RowsEditor<>("day", "Añadir día", 1, CycleDayFields::new);
 
         Rotating(LocalDate today) {
             super("Turnos y guardias");
@@ -68,7 +74,7 @@ class PlanEditors {
 
         @Override
         SchedulePlan plan() {
-            return new SchedulePlan.Rotating(start.date(), cycle.cycle());
+            return new SchedulePlan.Rotating(start.date(), cycle.rows().stream().map(CycleDayFields::day).toList());
         }
     }
 }
