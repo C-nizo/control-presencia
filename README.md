@@ -12,8 +12,118 @@ El proyecto está en construcción. Este documento crece con cada incremento y s
 
 ## Módulos
 
+- `applications/schedule-service`: horarios, asignaciones y turnos esperados. De momento sólo contiene el dominio.
 - `applications/tracking-service`: servicio web de fichajes. De momento sólo ofrece la comprobación de estado `GET /health`.
 - `message-broker`: configuración de ActiveMQ Classic 6.2.0.
+
+
+## Modelo de horarios
+
+El dominio está en `applications/schedule-service`, sin HTTP ni base de datos. Todavía no se puede ejecutar como servicio.
+
+| Tipo | Ejemplo | Clase |
+|---|---|---|
+| Corrido | Oficina, de lunes a viernes de 08:00 a 16:00: 8 h al día | `ContinuousSchedule` |
+| Partido | Tienda, de lunes a sábado de 09:00 a 13:00 y de 16:00 a 20:00: 8 h al día | `SplitSchedule` |
+| Turnos y guardias | Hospital, ciclo de dos noches de 22:00 a 06:00, descanso, guardia de 24 h desde las 08:00 y dos descansos | `RotatingSchedule` |
+
+```mermaid
+classDiagram
+    class Schedule {
+        <<interface>>
+        +shiftsOn(LocalDate) List~Shift~
+    }
+    class ContinuousSchedule {
+        <<record>>
+    }
+    class SplitSchedule {
+        <<record>>
+    }
+    class RotatingSchedule {
+        <<record>>
+        +startingOn(LocalDate) Builder
+    }
+    class Workdays {
+        <<record>>
+    }
+    class CycleDay {
+        <<record>>
+    }
+    class Shift {
+        <<record>>
+        type
+        slot
+    }
+    class TimeSlot {
+        <<record>>
+        start
+        end
+    }
+    class Assignment {
+        <<record>>
+        employee
+        schedule
+        period
+    }
+    class Period {
+        <<record>>
+    }
+    class AssignmentHistory {
+        <<record>>
+        +with(Assignment) AssignmentHistory
+        +validIn(Period) List~Assignment~
+    }
+    class ExpectedShiftCalculator {
+        +shiftsIn(Period, AssignmentHistory) List~ExpectedShift~
+    }
+    class ShiftPlanner {
+        +plan(Schedule, Period) List~ExpectedShift~
+    }
+    class ExpectedShift {
+        <<record>>
+        date
+        type
+        start
+        end
+    }
+
+    Schedule <|.. ContinuousSchedule
+    Schedule <|.. SplitSchedule
+    Schedule <|.. RotatingSchedule
+    ContinuousSchedule *-- Workdays
+    ContinuousSchedule *-- TimeSlot
+    SplitSchedule *-- Workdays
+    SplitSchedule *-- "2..*" TimeSlot
+    RotatingSchedule *-- "1..*" CycleDay
+    CycleDay *-- "0..1" Shift
+    Shift *-- TimeSlot
+    AssignmentHistory o-- "0..*" Assignment
+    Assignment *-- Period
+    ExpectedShiftCalculator ..> AssignmentHistory
+    ExpectedShiftCalculator --> ShiftPlanner
+    ShiftPlanner ..> Schedule
+    ShiftPlanner ..> ExpectedShift : crea
+```
+
+- **Tramo** (`TimeSlot`): hora de inicio y fin. Si el fin no es posterior al inicio, termina al día siguiente.
+- **Turno** (`Shift`): un tramo con su tipo, `REGULAR` o `GUARD`.
+- **Horario** (`Schedule`): indica los turnos de una fecha. Añadir un tipo de horario es añadir una clase.
+- **Asignación** (`Assignment`): une una persona y un horario durante un periodo. Las dos fechas están incluidas y el final puede quedar abierto.
+- **Turno esperado** (`ExpectedShift`): un turno en una fecha concreta, con instantes de inicio y fin.
+
+### Reglas
+
+- Un turno pertenece al día en que empieza, aunque termine al siguiente.
+- Los turnos de un horario no se pueden solapar, tampoco entre el final de un ciclo y su repetición.
+- Una persona no puede tener dos asignaciones el mismo día. Para cambiar de horario se cierra la anterior y se crea otra.
+- Consultar a una persona sin asignaciones produce `NO_ASSIGNED_SCHEDULE`; consultar fechas sin asignación, `DATE_OUT_OF_ASSIGNMENT`.
+- Los cambios de hora cuentan: en Canarias, la noche del 27 al 28 de marzo de 2027 un turno de 22:00 a 06:00 dura 7 h, y la del 30 al 31 de octubre, 9 h.
+
+### Límites
+
+- Los horarios se asignan a personas, no a grupos.
+- No hay festivos ni excepciones de calendario.
+- Si se cambia de horario justo después de un turno nocturno, no se comprueba que su final se solape con el primer turno del horario nuevo.
 
 ## Pruebas
 
