@@ -12,6 +12,9 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -23,7 +26,7 @@ class EmployeeServiceTest {
     @BeforeEach
     void startService() {
         client = HttpClient.newHttpClient();
-        app = new EmployeeService("node-test", new InMemoryEmployeeStore()).createApp().start("127.0.0.1", 0);
+        app = new EmployeeService("node-test", new InMemoryEmployeeStore(), Clock.fixed(Instant.parse("2027-01-04T12:00:00Z"), ZoneOffset.UTC)).createApp().start("127.0.0.1", 0);
     }
 
     @AfterEach
@@ -51,7 +54,7 @@ class EmployeeServiceTest {
     void deactivatedEmployeesRemainConsultable() throws Exception {
         send("POST", "/employees", ADA);
         assertResponse(204, "", send("DELETE", "/employees/U101", ""));
-        assertResponse(200, "{\"id\":\"U101\",\"name\":\"Ada Example\",\"active\":false}", send("GET", "/employees/U101", ""));
+        assertResponse(200, "{\"id\":\"U101\",\"name\":\"Ada Example\",\"active\":false,\"deactivatedAt\":\"2027-01-04T12:00:00Z\"}", send("GET", "/employees/U101", ""));
         assertResponse(409, "{\"error\":\"EMPLOYEE_ALREADY_EXISTS\"}", send("POST", "/employees", ADA));
     }
 

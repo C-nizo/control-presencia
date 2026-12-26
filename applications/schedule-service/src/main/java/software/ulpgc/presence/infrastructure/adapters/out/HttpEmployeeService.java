@@ -16,6 +16,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Optional;
 
 public class HttpEmployeeService implements EmployeeService {
@@ -34,7 +35,7 @@ public class HttpEmployeeService implements EmployeeService {
         HttpResponse<String> response = send(requestFor(id));
         if (response.statusCode() / 100 == 4) return Optional.empty();
         if (response.statusCode() != 200) throw new OperationException(Failure.SERVICE_UNAVAILABLE);
-        return Optional.of(new Employee(id, parse(response.body()).active()));
+        return parse(response.body()).filter(employee -> id.value().equals(employee.id)).map(employee -> employeeWith(id, employee));
     }
 
     private HttpRequest requestFor(EmployeeId id) {
@@ -54,14 +55,18 @@ public class HttpEmployeeService implements EmployeeService {
         }
     }
 
-    private EmployeeResponse parse(String body) {
+    private Optional<EmployeeResponse> parse(String body) {
         try {
-            return gson.fromJson(body, EmployeeResponse.class);
+            return Optional.ofNullable(gson.fromJson(body, EmployeeResponse.class));
         } catch (JsonParseException e) {
             throw new OperationException(Failure.SERVICE_UNAVAILABLE);
         }
     }
 
-    private record EmployeeResponse(boolean active) {
+    private Employee employeeWith(EmployeeId id, EmployeeResponse response) {
+        return new Employee(id, Optional.ofNullable(response.deactivatedAt).map(Instant::parse));
+    }
+
+    private record EmployeeResponse(String id, String deactivatedAt) {
     }
 }

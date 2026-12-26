@@ -4,6 +4,7 @@ import software.ulpgc.presence.architecture.model.Employee;
 import software.ulpgc.presence.architecture.model.EmployeeId;
 import software.ulpgc.presence.architecture.ports.out.EmployeeStore;
 
+import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -29,7 +30,7 @@ public class InMemoryEmployeeStore implements EmployeeStore {
     }
 
     @Override
-    public boolean deactivate(EmployeeId id) {
-        return employees.computeIfPresent(id, (key, employee) -> new Employee(key, employee.name(), false)) != null;
+    public boolean deactivate(EmployeeId id, Instant instant) {
+        return employees.computeIfPresent(id, (key, employee) -> employee.deactivated(instant)) != null;
     }
 }

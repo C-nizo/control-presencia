@@ -9,6 +9,7 @@ import software.ulpgc.presence.architecture.model.EmployeeId;
 import software.ulpgc.presence.architecture.ports.out.EmployeeStore;
 
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Stream;
@@ -18,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class EmployeeStoreTest {
     @TempDir
     static Path directory;
+    private static final Instant DEACTIVATION = Instant.parse("2027-01-04T12:00:00Z");
     private static int databases = 0;
     private final Employee first = Employee.registered("U101", "Ada Example");
     private final Employee second = Employee.registered("U102", "Berto Example");
@@ -48,10 +50,10 @@ class EmployeeStoreTest {
     @MethodSource("stores")
     void deactivatesWithoutRemoving(EmployeeStore store) {
         store.add(first);
-        assertTrue(store.deactivate(first.id()));
-        assertTrue(store.deactivate(first.id()));
-        assertFalse(store.deactivate(second.id()));
-        assertEquals(Optional.of(new Employee(first.id(), first.name(), false)), store.find(first.id()));
+        assertTrue(store.deactivate(first.id(), DEACTIVATION));
+        assertTrue(store.deactivate(first.id(), DEACTIVATION.plusSeconds(60)));
+        assertFalse(store.deactivate(second.id(), DEACTIVATION));
+        assertEquals(Optional.of(first.deactivated(DEACTIVATION)), store.find(first.id()));
         assertFalse(store.add(first));
     }
 

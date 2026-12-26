@@ -6,7 +6,6 @@ import software.ulpgc.presence.architecture.domain.AssignmentHistory;
 import software.ulpgc.presence.architecture.domain.ScheduleAssigner;
 import software.ulpgc.presence.architecture.model.Assignment;
 import software.ulpgc.presence.architecture.model.AssignmentId;
-import software.ulpgc.presence.architecture.model.Employee;
 import software.ulpgc.presence.architecture.model.EmployeeId;
 import software.ulpgc.presence.architecture.model.ScheduleId;
 import software.ulpgc.presence.architecture.ports.in.Operation;
@@ -49,7 +48,6 @@ public class AssignScheduleOperation implements Operation {
     }
 
     private void requireActive(EmployeeId id) {
-        Employee employee = employees.find(id).orElseThrow(() -> new OperationException(Failure.EMPLOYEE_NOT_FOUND));
-        if (!employee.active()) throw new OperationException(Failure.EMPLOYEE_INACTIVE);
+        if (!RequestedEmployee.with(id, employees).active()) throw new OperationException(Failure.EMPLOYEE_INACTIVE);
     }
 }

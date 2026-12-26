@@ -12,13 +12,17 @@ import software.ulpgc.presence.infrastructure.adapters.in.FailureEndPoint;
 import software.ulpgc.presence.infrastructure.adapters.in.OperationEndPoint;
 import software.ulpgc.presence.infrastructure.adapters.out.JsonEmployeeSerializer;
 
+import java.time.Clock;
+
 public class EmployeeService {
     private final String nodeId;
     private final EmployeeStore employees;
+    private final Clock clock;
 
-    public EmployeeService(String nodeId, EmployeeStore employees) {
+    public EmployeeService(String nodeId, EmployeeStore employees, Clock clock) {
         this.nodeId = nodeId;
         this.employees = employees;
+        this.clock = clock;
     }
 
     public Javalin createApp() {
@@ -35,7 +39,7 @@ public class EmployeeService {
         routes.post("/employees", OperationEndPoint.use(new RegisterEmployeeOperation(employees, serializer))::execute);
         routes.get("/employees", OperationEndPoint.use(new ListEmployeesOperation(employees, serializer))::execute);
         routes.get("/employees/{employeeId}", OperationEndPoint.use(new RetrieveEmployeeOperation(employees, serializer))::execute);
-        routes.delete("/employees/{employeeId}", OperationEndPoint.use(new DeactivateEmployeeOperation(employees))::execute);
+        routes.delete("/employees/{employeeId}", OperationEndPoint.use(new DeactivateEmployeeOperation(employees, clock))::execute);
     }
 
     private void addFailures(RoutesConfig routes, FailureEndPoint failures) {

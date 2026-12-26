@@ -10,6 +10,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import software.ulpgc.presence.architecture.Failure;
 import software.ulpgc.presence.architecture.OperationException;
 import software.ulpgc.presence.architecture.model.Employee;
+import software.ulpgc.presence.architecture.model.EmployeeId;
 import software.ulpgc.presence.architecture.ports.out.EmployeeService;
 import software.ulpgc.presence.infrastructure.adapters.out.InMemoryAssignmentStore;
 import software.ulpgc.presence.infrastructure.adapters.out.InMemoryHolidayStore;
@@ -19,10 +20,14 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Instant;
 import java.time.ZoneId;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 
+import static java.util.stream.Collectors.toMap;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class ScheduleServiceTest {
@@ -32,14 +37,17 @@ class ScheduleServiceTest {
             {"name":"Shop","type":"SPLIT","workdays":["MONDAY"],"slots":[{"start":"09:00","end":"13:00"},{"start":"16:00","end":"20:00"}]}""";
     private static final String HOSPITAL = """
             {"name":"Hospital","type":"ROTATING","cycleStart":"2027-01-04","cycle":[{"type":"REGULAR","start":"22:00","end":"06:00"},{"type":"REST"},{"type":"GUARD","start":"08:00","end":"08:00"},{"type":"REST"}]}""";
-    private final Map<String, Boolean> knownEmployees = Map.of("U101", true, "U102", false);
+    private final Map<String, Employee> knownEmployees = Stream.of(
+            new Employee(new EmployeeId("U101"), Optional.empty()),
+            new Employee(new EmployeeId("U102"), Optional.of(Instant.parse("2027-01-05T12:00:00Z")))
+    ).collect(toMap(employee -> employee.id().value(), employee -> employee));
     private HttpClient client;
     private Javalin app;
 
     @BeforeEach
     void startService() {
         client = HttpClient.newHttpClient();
-        start(id -> Optional.ofNullable(knownEmployees.get(id.value())).map(active -> new Employee(id, active)));
+        start(id -> Optional.ofNullable(knownEmployees.get(id.value())));
     }
 
     @AfterEach
@@ -125,6 +133,26 @@ class ScheduleServiceTest {
     }
 
     @Test
+    void expectsNoWorkFromTheDeactivationOfAnEmployee() throws Exception {
+        app.stop();
+        AtomicReference<Optional<Instant>> deactivation = new AtomicReference<>(Optional.empty());
+        start(id -> Optional.of(new Employee(id, deactivation.get())));
+        String office = createSchedule(OFFICE);
+        assignOpen("U101", office, "2027-01-04");
+        String assignments = send("GET", "/schedules/assignments?employeeId=U101", "").body();
+        deactivation.set(Optional.of(Instant.parse("2027-01-05T12:00:00Z")));
+        assertResponse(200, """
+                {"shifts":[{"date":"2027-01-04","type":"REGULAR","start":"2027-01-04T08:00:00Z","end":"2027-01-04T16:00:00Z"},{"date":"2027-01-05","type":"REGULAR","start":"2027-01-05T08:00:00Z","end":"2027-01-05T12:00:00Z"}]}""", expected("2027-01-04", "2027-01-31"));
+        assertResponse(200, "{\"shifts\":[]}", expected("2027-01-06", "2027-01-31"));
+        assertResponse(200, assignments, send("GET", "/schedules/assignments?employeeId=U101", ""));
+    }
+
+    @Test
+    void reportsUnknownEmployeesWhenConsultingShifts() throws Exception {
+        assertFailure(404, "EMPLOYEE_NOT_FOUND", send("GET", "/schedules/expected?employeeId=U999&from=2027-01-04&to=2027-01-04", ""));
+    }
+
+    @Test
     void distinguishesTheReasonsForHavingNoExpectedShifts() throws Exception {
         assertFailure(409, "NO_ASSIGNED_SCHEDULE", expected("2027-01-04", "2027-01-04"));
         assign("U101", createSchedule(OFFICE), "2027-01-04", "2027-01-10");
@@ -162,7 +190,7 @@ class ScheduleServiceTest {
 
     private void restart() {
         app.stop();
-        start(id -> Optional.of(new Employee(id, true)));
+        start(id -> Optional.of(new Employee(id, Optional.empty())));
     }
 
     private String expectedAfterAssigning(String schedule, String from, String to) throws Exception {

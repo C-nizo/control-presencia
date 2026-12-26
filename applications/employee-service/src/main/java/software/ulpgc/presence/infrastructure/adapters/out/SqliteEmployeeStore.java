@@ -14,6 +14,7 @@ import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -23,14 +24,13 @@ public class SqliteEmployeeStore implements EmployeeStore {
             CREATE TABLE IF NOT EXISTS employees (
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
-                active INTEGER NOT NULL,
                 registered_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 deactivated_at TEXT
             )""";
-    private static final String INSERT = "INSERT INTO employees (id, name, active) VALUES (?, ?, 1) ON CONFLICT (id) DO NOTHING";
-    private static final String SELECT = "SELECT id, name, active FROM employees WHERE id = ?";
-    private static final String SELECT_ALL = "SELECT id, name, active FROM employees ORDER BY id";
-    private static final String DEACTIVATE = "UPDATE employees SET active = 0, deactivated_at = COALESCE(deactivated_at, CURRENT_TIMESTAMP) WHERE id = ?";
+    private static final String INSERT = "INSERT INTO employees (id, name) VALUES (?, ?) ON CONFLICT (id) DO NOTHING";
+    private static final String SELECT = "SELECT id, name, deactivated_at FROM employees WHERE id = ?";
+    private static final String SELECT_ALL = "SELECT id, name, deactivated_at FROM employees ORDER BY id";
+    private static final String DEACTIVATE = "UPDATE employees SET deactivated_at = COALESCE(deactivated_at, ?) WHERE id = ?";
     private final String url;
 
     private SqliteEmployeeStore(Path database) {
@@ -60,8 +60,8 @@ public class SqliteEmployeeStore implements EmployeeStore {
     }
 
     @Override
-    public boolean deactivate(EmployeeId id) {
-        return update(DEACTIVATE, id.value()) == 1;
+    public boolean deactivate(EmployeeId id, Instant instant) {
+        return update(DEACTIVATE, instant.toString(), id.value()) == 1;
     }
 
     private int update(String sql, String... parameters) {
@@ -92,7 +92,11 @@ public class SqliteEmployeeStore implements EmployeeStore {
     }
 
     private Employee employeeIn(ResultSet rows) throws SQLException {
-        return new Employee(new EmployeeId(rows.getString("id")), new EmployeeName(rows.getString("name")), rows.getBoolean("active"));
+        return new Employee(
+                new EmployeeId(rows.getString("id")),
+                new EmployeeName(rows.getString("name")),
+                Optional.ofNullable(rows.getString("deactivated_at")).map(Instant::parse)
+        );
     }
 
     private static void createParentOf(Path database) {

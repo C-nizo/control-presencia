@@ -16,6 +16,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -45,11 +46,11 @@ class HttpEmployeeServiceTest {
     @Test
     void distinguishesActiveAndInactiveEmployees() {
         respond(200, "{\"id\":\"U101\",\"active\":true}");
-        assertEquals(Optional.of(new Employee(EMPLOYEE, true)), employees.find(EMPLOYEE));
+        assertEquals(Optional.of(new Employee(EMPLOYEE, Optional.empty())), employees.find(EMPLOYEE));
         assertEquals("/employees/U101", requestedPath);
         server.removeContext("/");
-        respond(200, "{\"id\":\"U101\",\"active\":false}");
-        assertEquals(Optional.of(new Employee(EMPLOYEE, false)), employees.find(EMPLOYEE));
+        respond(200, "{\"id\":\"U101\",\"active\":false,\"deactivatedAt\":\"2027-01-04T12:00:00Z\"}");
+        assertEquals(Optional.of(new Employee(EMPLOYEE, Optional.of(Instant.parse("2027-01-04T12:00:00Z")))), employees.find(EMPLOYEE));
     }
 
     @Test
@@ -57,6 +58,12 @@ class HttpEmployeeServiceTest {
         respond(404, "{}");
         assertEquals(Optional.empty(), employees.find(new EmployeeId("a/b c")));
         assertEquals("/employees/a%2Fb+c", requestedPath);
+    }
+
+    @Test
+    void obtainsNoEmployeeWhenAnEmptyIdReturnsTheWholeList() {
+        respond(200, "{\"employees\":[]}");
+        assertEquals(Optional.empty(), employees.find(new EmployeeId("")));
     }
 
     @ParameterizedTest
