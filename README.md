@@ -12,10 +12,12 @@ El proyecto está en construcción. Este documento crece con cada incremento y s
 
 ## Módulos
 
+- `applications/admin-client`: aplicación de escritorio para administración.
 - `applications/employee-service`: empleados, con alta, consulta y baja.
 - `applications/building-service`: edificios donde se ficha, con alta, consulta y baja.
 - `applications/presence-service`: recibe los fichajes y calcula horas, estado e incidencias.
 - `applications/schedule-service`: horarios, asignaciones, festivos y turnos esperados.
+- `applications/tracking-client`: aplicación de escritorio para fichar.
 - `applications/tracking-service`: fichajes de entrada y salida, normales y manuales, y estado de cada persona.
 - `load-balancer`: configuración de NGINX y Consul.
 - `message-broker`: configuración de ActiveMQ Classic 6.2.0.
@@ -24,7 +26,7 @@ El proyecto está en construcción. Este documento crece con cada incremento y s
 
 ```mermaid
 flowchart LR
-    client["Clientes HTTP"]
+    client["admin-client y tracking-client"]
     subgraph docker["Docker"]
         nginx["NGINX :8070<br/>entrada y balanceo"]
         consul["Consul :8510<br/>registro y salud"]
@@ -64,7 +66,7 @@ Las llamadas entre servicios también entran por NGINX. Ningún servicio abre la
 
 - Hay un solo NGINX, un solo Consul y un solo ActiveMQ: se comprueba la caída de una réplica, no la de estas piezas de entrada.
 - Consul funciona en modo de desarrollo y no guarda los registros. Si se reinicia, hay que arrancar de nuevo los servicios.
-- Si una réplica cae mientras atiende un fichaje, NGINX no lo repite y la respuesta es un error. Antes de volver a fichar conviene consultar el estado, porque puede haberse guardado.
+- Si una réplica cae mientras atiende un fichaje, NGINX no lo repite y la respuesta es un error. Los clientes comprueban si se guardó [antes de permitir otro intento](#si-no-llega-la-confirmación-de-un-fichaje).
 - Las réplicas comparten un archivo SQLite, por lo que deben estar en el mismo equipo.
 
 ## Modelo de horarios
@@ -263,7 +265,7 @@ classDiagram
 ```
 
 - Entradas y salidas se alternan, y cada fichaje es posterior al anterior de la misma persona.
-- El fichaje normal (`DEVICE`) usa siempre la hora del servidor. El manual (`MANUAL`) lleva una fecha y hora pasadas y está previsto para administración.
+- El fichaje normal (`DEVICE`) usa siempre la hora del servidor. El manual (`MANUAL`) lleva una fecha y hora pasadas y lo usa `admin-client`.
 - Una salida olvidada se corrige añadiendo una salida manual; hasta entonces no se admite otra entrada.
 - Para entrar hay que estar de alta en ese momento y el edificio debe estar activo. Salir se permite siempre, para no dejar a nadie dentro.
 - La base de datos impide dos eventos con el mismo número de secuencia para una persona. Si dos fichajes llegan a la vez, aunque sea a instancias distintas, sólo se guarda uno.
@@ -425,6 +427,45 @@ El estado describe sólo el momento de la consulta. Quien no acudió a un turno 
 - Una pausa dentro de un turno reduce las horas, pero no genera incidencia.
 - Una entrada sin salida en un día sin turno no genera `MISSING_CLOCK_OUT`.
 
+## Aplicaciones de escritorio
+
+Son dos aplicaciones Swing independientes. Se comunican sólo por HTTP con la entrada pública y no conocen las bases de datos ni el broker.
+
+- **`tracking-client`** simula el punto de fichaje de un edificio, fijado en su configuración. La persona escribe su identificador, ve si consta dentro o fuera y ficha. Siempre se registra la hora del servidor.
+- **`admin-client`** gestiona empleados, edificios, horarios de los tres tipos, asignaciones, festivos y fichajes manuales con fecha y hora.
+
+```mermaid
+flowchart LR
+    subgraph client["tracking-client"]
+        view["ClockingView<br/>adapters.in"] --> interaction(["ClockingInteraction<br/>ports.in"])
+        operation["ClockingOperation<br/>operations"] -.->|implementa| interaction
+        operation --> port(["TrackingService<br/>ports.out"])
+        http["HttpTrackingService<br/>adapters.out"] -.->|implementa| port
+    end
+    http -->|"HTTP y JSON"| nginx["NGINX"]
+```
+
+`admin-client` sigue la misma estructura, con un puerto por cada servicio que utiliza. Las peticiones son asíncronas y no bloquean la ventana.
+
+### Si no llega la confirmación de un fichaje
+
+Un rechazo, como fichar dos entradas seguidas, asegura que no se ha guardado nada. En cambio, si se corta la conexión o el servidor falla, no se sabe. En ese caso, los dos clientes:
+
+1. Avisan y desactivan los botones de fichar.
+2. Consultan los fichajes en `tracking-service`, que es quien los guarda. No usan `presence-service`, porque puede ir por detrás.
+3. Si el fichaje consta, lo dicen y no ofrecen repetirlo. Si no consta, permiten intentarlo de nuevo.
+4. Si tampoco pueden consultar, siguen bloqueados y ofrecen «Comprobar estado». Salir y volver a entrar no evita la comprobación.
+
+Si el primer envío llegara tarde, después de repetirlo, `tracking-service` rechazaría el segundo, porque no admite dos entradas ni dos salidas seguidas.
+
+En las demás operaciones de administración, un resultado dudoso avisa y vuelve a cargar la lista.
+
+### Límites de las aplicaciones
+
+- No hay inicio de sesión: quien abre un cliente puede fichar por otra persona o administrar.
+- Los horarios no se editan ni se borran; se crea otro y se cambia la asignación.
+- La pantalla de horarios partidos ofrece dos tramos, aunque el servicio admite más.
+
 ## Contratos HTTP
 
 Las peticiones y respuestas usan JSON. La entrada pública es `http://localhost:8070/api`, a la que se añaden las rutas de las tablas. Cada respuesta indica en `X-Node` la instancia que la atendió, y `GET /health` comprueba el estado.
@@ -533,6 +574,15 @@ java -jar applications/presence-service/target/presence-service-1.0-SNAPSHOT.jar
 ```
 
 Las terminales de `tracking-service` y `presence-service` necesitan también `BROKER_USER` y `BROKER_PASSWORD`. Estos servicios pueden arrancar antes que ActiveMQ, pero todos necesitan que Consul esté en marcha.
+
+Por último, las aplicaciones de escritorio:
+
+```shell
+java -jar applications/admin-client/target/admin-client-1.0-SNAPSHOT.jar applications/admin-client/configuration.json
+java -jar applications/tracking-client/target/tracking-client-1.0-SNAPSHOT.jar applications/tracking-client/configuration.json
+```
+
+El punto de fichaje está configurado para el edificio `A20`, que hay que crear antes en `admin-client` junto con algún empleado.
 
 | Componente | Puerto | Base de datos |
 |---|---|---|
