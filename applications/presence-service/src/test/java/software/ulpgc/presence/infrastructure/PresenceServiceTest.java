@@ -5,6 +5,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import software.ulpgc.presence.architecture.Failure;
 import software.ulpgc.presence.architecture.OperationException;
@@ -25,12 +26,14 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static software.ulpgc.presence.architecture.Attendance.at;
+import static software.ulpgc.presence.architecture.Attendance.period;
 import static software.ulpgc.presence.architecture.Attendance.shift;
 
 class PresenceServiceTest {
     private static final EmployeeId EMPLOYEE = new EmployeeId("U101");
+    private static final Period ASSIGNMENT = period("2027-01-04", "2027-01-07");
     private final InMemoryEventStore events = new InMemoryEventStore();
-    private final List<ExpectedShift> shifts = List.of(
+    private List<ExpectedShift> shifts = List.of(
             shift("2027-01-04T08:00", "2027-01-04T16:00"),
             shift("2027-01-05T08:00", "2027-01-05T16:00"),
             shift("2027-01-06T22:00", "2027-01-07T06:00")
@@ -83,6 +86,48 @@ class PresenceServiceTest {
         record(2, "2027-01-07T06:00", TrackingEvent.Type.OUT);
         assertResponse(200, "{\"complete\":true,\"expected\":\"PT0S\",\"worked\":\"PT0S\",\"deviation\":\"PT0S\",\"days\":[]}", get("/presence/U101/summary?from=2027-01-07&to=2027-01-07"));
         assertResponse(200, "{\"complete\":true,\"expected\":\"PT8H\",\"worked\":\"PT8H\",\"deviation\":\"PT0S\",\"days\":[{\"date\":\"2027-01-06\",\"finished\":true,\"expected\":\"PT8H\",\"worked\":\"PT8H\",\"deviation\":\"PT0S\",\"incidents\":[]}]}", get("/presence/U101/summary?from=2027-01-06&to=2027-01-06"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"2027-01-03,2027-01-03", "2027-01-08,2027-01-08", "2026-12-01,2027-01-03", "2027-01-08,2027-02-28"})
+    void rejectsPeriodsNextToTheAssignment(String from, String to) throws Exception {
+        for (String resource : List.of("summary", "incidents")) {
+            assertFailure(409, "DATE_OUT_OF_ASSIGNMENT", get("/presence/U101/" + resource + "?from=" + from + "&to=" + to));
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"2027-01-01,2027-01-04", "2027-01-07,2027-01-31", "2027-01-07,2027-01-07"})
+    void acceptsPeriodsThatShareADayWithTheAssignment(String from, String to) throws Exception {
+        assertEquals(200, get("/presence/U101/summary?from=" + from + "&to=" + to).statusCode());
+    }
+
+    @Test
+    void theLastNightOfAnAssignmentBelongsToItsStartDate() throws Exception {
+        shifts = List.of(shift("2027-01-07T22:00", "2027-01-08T06:00"));
+        record(1, "2027-01-07T22:00", TrackingEvent.Type.IN);
+        restartAt("2027-01-08T03:00");
+        assertResponse(200, "{\"complete\":true,\"status\":\"PRESENT\"}", get("/presence/U101/status"));
+        record(2, "2027-01-08T06:00", TrackingEvent.Type.OUT);
+        restartAt("2027-01-08T07:00");
+        assertResponse(200, "{\"complete\":true,\"expected\":\"PT8H\",\"worked\":\"PT8H\",\"deviation\":\"PT0S\",\"days\":[{\"date\":\"2027-01-07\",\"finished\":true,\"expected\":\"PT8H\",\"worked\":\"PT8H\",\"deviation\":\"PT0S\",\"incidents\":[]}]}", get("/presence/U101/summary?from=2027-01-07&to=2027-01-07"));
+        assertFailure(409, "DATE_OUT_OF_ASSIGNMENT", get("/presence/U101/summary?from=2027-01-08&to=2027-01-08"));
+        assertFailure(409, "DATE_OUT_OF_ASSIGNMENT", get("/presence/U101/status"));
+    }
+
+    @Test
+    void theLastNightCanBeLateAfterMidnight() throws Exception {
+        shifts = List.of(shift("2027-01-07T22:00", "2027-01-08T06:00"));
+        restartAt("2027-01-08T03:00");
+        assertResponse(200, "{\"complete\":true,\"status\":\"LATE\"}", get("/presence/U101/status"));
+    }
+
+    @Test
+    void anExitPendingSinceTheLastNightIsRemembered() throws Exception {
+        shifts = List.of(shift("2027-01-07T22:00", "2027-01-08T06:00"));
+        record(1, "2027-01-08T00:30", TrackingEvent.Type.IN);
+        restartAt("2027-01-08T12:00");
+        assertResponse(200, "{\"complete\":true,\"status\":\"PENDING_CLOCK_OUT\"}", get("/presence/U101/status"));
     }
 
     @Test
@@ -138,7 +183,12 @@ class PresenceServiceTest {
     }
 
     private void startAt(String now) {
-        start((employee, period) -> shifts.stream().filter(shift -> period.contains(shift.date())).toList(), now);
+        start(this::assignedShifts, now);
+    }
+
+    private List<ExpectedShift> assignedShifts(EmployeeId employee, Period period) {
+        if (period.end().isBefore(ASSIGNMENT.start()) || period.start().isAfter(ASSIGNMENT.end())) throw new OperationException(Failure.DATE_OUT_OF_ASSIGNMENT);
+        return shifts.stream().filter(shift -> period.contains(shift.date())).toList();
     }
 
     private void start(ScheduleService schedules, String now) {

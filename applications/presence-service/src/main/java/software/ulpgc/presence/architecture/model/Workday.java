@@ -29,6 +29,10 @@ public record Workday(LocalDate date, List<ExpectedShift> shifts, List<Stay> sta
         return finishedShifts().size() == shifts.size();
     }
 
+    public boolean isInProgress() {
+        return openStay().isPresent() && !shifts.isEmpty() || shifts.stream().anyMatch(shift -> shift.isInProgressAt(observedAt));
+    }
+
     public List<ExpectedShift> finishedShifts() {
         return shifts.stream().filter(shift -> !shift.end().isAfter(observedAt)).toList();
     }

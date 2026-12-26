@@ -376,7 +376,6 @@ El estado describe sólo el momento de la consulta. Quien no acudió a un turno 
 
 - Una pausa dentro de un turno reduce las horas, pero no genera incidencia.
 - Una entrada sin salida en un día sin turno no genera `MISSING_CLOCK_OUT`.
-- `DATE_OUT_OF_ASSIGNMENT` no aparece si la asignación terminó justo la víspera del periodo o empieza justo al día siguiente: el resumen sale vacío. Se consulta un día más a cada lado para atribuir bien las noches.
 
 ## Contratos HTTP
 
@@ -451,6 +450,8 @@ Un ejemplo de cada tipo de horario:
 | `GET /presence/{employeeId}/events` | `from`, `to` | 200 `{"complete":true,"events":[...]}` |
 
 Errores: 400 `INVALID_REQUEST`; 404 `EMPLOYEE_NOT_FOUND`; 409 `NO_ASSIGNED_SCHEDULE`, `DATE_OUT_OF_ASSIGNMENT`; 503 `SERVICE_UNAVAILABLE`. `events` no consulta los horarios, así que sólo produce el primero y devuelve una lista vacía si no conoce a la persona. `complete` es `false` mientras falte por llegar algún evento intermedio.
+
+Si el periodo no comparte ningún día con una asignación, la respuesta es `DATE_OUT_OF_ASSIGNMENT`. Un turno nocturno pertenece al día en que empieza: la última noche de una asignación se consulta con esa fecha, y mientras dura, el estado sigue disponible después de medianoche.
 
 Las duraciones usan el formato ISO 8601: `PT7H40M` son 7 h 40 min. Un resumen de un día:
 

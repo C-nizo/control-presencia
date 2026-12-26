@@ -31,7 +31,7 @@ public class PresenceStatusCalculator {
     private PresenceStatus statusWhileOutside(List<Workday> workdays) {
         return workdays.stream()
                 .flatMap(workday -> workday.shifts().stream()
-                        .filter(shift -> isCurrent(shift, workday.observedAt()))
+                        .filter(shift -> shift.isInProgressAt(workday.observedAt()))
                         .map(shift -> statusDuring(shift, workday)))
                 .findFirst()
                 .orElse(OFF_DUTY);
@@ -41,9 +41,5 @@ public class PresenceStatusCalculator {
         List<Stay> stays = workday.staysDuring(shift);
         if (stays.isEmpty()) return workday.observedAt().isAfter(shift.start().plus(tolerance)) ? LATE : OFF_DUTY;
         return stays.getLast().exit().orElseThrow().isBefore(shift.end().minus(tolerance)) ? ABSENT : OFF_DUTY;
-    }
-
-    private boolean isCurrent(ExpectedShift shift, Instant now) {
-        return !shift.start().isAfter(now) && shift.end().isAfter(now);
     }
 }
