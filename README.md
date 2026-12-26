@@ -73,6 +73,9 @@ classDiagram
         +with(Assignment) AssignmentHistory
         +validIn(Period) List~Assignment~
     }
+    class ScheduleAssigner {
+        +assign(Assignment, AssignmentHistory) AssignmentHistory
+    }
     class ExpectedShiftCalculator {
         +shiftsIn(Period, AssignmentHistory) List~ExpectedShift~
     }
@@ -99,6 +102,8 @@ classDiagram
     Shift *-- TimeSlot
     AssignmentHistory o-- "0..*" Assignment
     Assignment *-- Period
+    ScheduleAssigner --> ExpectedShiftCalculator
+    ScheduleAssigner ..> AssignmentHistory
     ExpectedShiftCalculator ..> AssignmentHistory
     ExpectedShiftCalculator --> ShiftPlanner
     ShiftPlanner ..> Schedule
@@ -116,6 +121,7 @@ classDiagram
 - Un turno pertenece al día en que empieza, aunque termine al siguiente.
 - Los turnos de un horario no se pueden solapar, tampoco entre el final de un ciclo y su repetición.
 - Una persona no puede tener dos asignaciones el mismo día. Para cambiar de horario se cierra la anterior y se crea otra.
+- Al cambiar de horario, los turnos de la frontera tampoco se pueden solapar: una noche que acaba a las 06:00 permite empezar el nuevo horario a las 06:00, pero no a las 05:59. En ese caso se produce `SHIFT_OVERLAP`.
 - Consultar a una persona sin asignaciones produce `NO_ASSIGNED_SCHEDULE`; consultar fechas sin asignación, `DATE_OUT_OF_ASSIGNMENT`.
 - Los cambios de hora cuentan: en Canarias, la noche del 27 al 28 de marzo de 2027 un turno de 22:00 a 06:00 dura 7 h, y la del 30 al 31 de octubre, 9 h.
 
@@ -123,7 +129,6 @@ classDiagram
 
 - Los horarios se asignan a personas, no a grupos.
 - No hay festivos ni excepciones de calendario.
-- Si se cambia de horario justo después de un turno nocturno, no se comprueba que su final se solape con el primer turno del horario nuevo.
 
 ## Pruebas
 
