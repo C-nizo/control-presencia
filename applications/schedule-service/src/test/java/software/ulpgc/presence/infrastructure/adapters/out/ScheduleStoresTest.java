@@ -116,6 +116,32 @@ class ScheduleStoresTest {
         assertEquals(1, after.holidays.findAll().size());
     }
 
+    @Test
+    void sqliteRecordsEveryChangeOfAssignmentsAndHolidays() {
+        SqliteDatabase database = SqliteDatabase.at(newDatabase());
+        Stores stores = Stores.in(database);
+        Assignment open = assignment("open", EMPLOYEE, Period.startingOn(DATE));
+        stores.schedules.add(OFFICE);
+        stores.assignments.add(open, 0);
+        stores.assignments.updatePeriod(open.closedOn(DATE.plusDays(3)));
+        stores.assignments.updatePeriod(open.closedOn(DATE.plusDays(1)));
+        stores.holidays.add(new Holiday(DATE, "Example day"));
+        stores.holidays.add(new Holiday(DATE, "Repeated"));
+        stores.holidays.remove(DATE);
+        stores.holidays.remove(DATE);
+        assertEquals(List.of(
+                "ASSIGNMENT_ENDED open OPEN -> 2027-01-07",
+                "ASSIGNMENT_ENDED open 2027-01-07 -> 2027-01-05",
+                "HOLIDAY_ADDED 2027-01-04 Example day",
+                "HOLIDAY_REMOVED 2027-01-04 Example day"
+        ), changesIn(database));
+    }
+
+    private List<String> changesIn(SqliteDatabase database) {
+        return database.query("SELECT * FROM changes ORDER BY position",
+                row -> row.getString("action") + " " + row.getString("subject") + " " + row.getString("detail"));
+    }
+
     private Assignment assignment(String id, EmployeeId employee, Period period) {
         return new Assignment(new AssignmentId(id), employee, OFFICE.id(), period);
     }

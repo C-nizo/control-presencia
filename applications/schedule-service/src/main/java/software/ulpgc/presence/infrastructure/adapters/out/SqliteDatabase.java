@@ -13,7 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class SqliteDatabase {
-    private static final List<String> TABLES = List.of(
+    private static final List<String> SCHEMA = List.of(
             """
             CREATE TABLE IF NOT EXISTS schedules (
                 id TEXT PRIMARY KEY,
@@ -34,7 +34,28 @@ public class SqliteDatabase {
             CREATE TABLE IF NOT EXISTS holidays (
                 date TEXT PRIMARY KEY,
                 name TEXT NOT NULL
-            )"""
+            )""",
+            """
+            CREATE TABLE IF NOT EXISTS changes (
+                position INTEGER PRIMARY KEY,
+                action TEXT NOT NULL,
+                subject TEXT NOT NULL,
+                detail TEXT NOT NULL,
+                recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""",
+            """
+            CREATE TRIGGER IF NOT EXISTS record_assignment_end AFTER UPDATE OF end_date ON assignments BEGIN
+                INSERT INTO changes (action, subject, detail)
+                VALUES ('ASSIGNMENT_ENDED', NEW.id, COALESCE(OLD.end_date, 'OPEN') || ' -> ' || NEW.end_date);
+            END""",
+            """
+            CREATE TRIGGER IF NOT EXISTS record_holiday_addition AFTER INSERT ON holidays BEGIN
+                INSERT INTO changes (action, subject, detail) VALUES ('HOLIDAY_ADDED', NEW.date, NEW.name);
+            END""",
+            """
+            CREATE TRIGGER IF NOT EXISTS record_holiday_removal AFTER DELETE ON holidays BEGIN
+                INSERT INTO changes (action, subject, detail) VALUES ('HOLIDAY_REMOVED', OLD.date, OLD.name);
+            END"""
     );
     private final String url;
 
@@ -45,7 +66,7 @@ public class SqliteDatabase {
     public static SqliteDatabase at(Path file) {
         createParentOf(file.toAbsolutePath());
         SqliteDatabase database = new SqliteDatabase(file);
-        TABLES.forEach(database::update);
+        SCHEMA.forEach(database::update);
         return database;
     }
 
