@@ -16,9 +16,8 @@ El proyecto está en construcción. Este documento crece con cada incremento y s
 - `applications/building-service`: edificios donde se ficha, con alta, consulta y baja.
 - `applications/presence-service`: horas trabajadas, estados e incidencias. De momento sólo contiene el dominio.
 - `applications/schedule-service`: horarios, asignaciones, festivos y turnos esperados.
-- `applications/tracking-service`: servicio web de fichajes. De momento sólo ofrece la comprobación de estado `GET /health`.
+- `applications/tracking-service`: fichajes de entrada y salida, normales y manuales, y estado de cada persona.
 - `message-broker`: configuración de ActiveMQ Classic 6.2.0.
-
 
 ## Modelo de horarios
 
@@ -148,10 +147,84 @@ classDiagram
 - Un turno nocturno que empieza la víspera no se suspende, aunque termine en festivo.
 - Al cambiar de horario, los solapes se comprueban sin contar los festivos: si después se quita uno, no aparecen turnos solapados.
 
+### Baja de un empleado
+
+Desde el momento de la baja no se esperan más turnos, así que no se generan ausencias ni horas pendientes. Si ocurre durante un turno, éste cuenta sólo hasta ese momento. Las asignaciones, los turnos anteriores y los fichajes se conservan.
+
+`employee-service` guarda el instante de la baja y `schedule-service` lo consulta al calcular los turnos. No hay copias que sincronizar; a cambio, sin `employee-service` no se pueden calcular.
+
 ### Límites
 
 - Los horarios se asignan a personas, no a grupos.
 - Los festivos son comunes a todos los edificios. Añadir o quitar uno pasado cambia los cálculos de ese día.
+
+## Registro de fichajes
+
+`tracking-service` guarda cada entrada o salida como un evento que no se modifica ni se borra. El estado de una persona se obtiene de su último evento.
+
+```mermaid
+classDiagram
+    class ClockingRecorder {
+        +record(Clocking) TrackingEvent
+    }
+    class EmployeeTrack {
+        <<record>>
+        +isInside() boolean
+        +next(Clocking) TrackingEvent
+    }
+    class Clocking {
+        <<record>>
+        employee
+        building
+        ts
+        type
+        origin
+    }
+    class TrackingEvent {
+        <<record>>
+        id
+        sequence
+        clocking
+    }
+    class PendingEventPublisher {
+        +publishAll()
+    }
+    class EventStore {
+        <<interface>>
+    }
+    class EventPublisher {
+        <<interface>>
+        +publish(TrackingEvent)
+    }
+    class EmployeeService {
+        <<interface>>
+    }
+    class BuildingService {
+        <<interface>>
+    }
+
+    ClockingRecorder --> EmployeeService
+    ClockingRecorder --> BuildingService
+    ClockingRecorder --> EventStore
+    ClockingRecorder ..> EmployeeTrack
+    EmployeeTrack ..> TrackingEvent : crea
+    EmployeeTrack o-- "0..1" TrackingEvent
+    TrackingEvent *-- Clocking
+    PendingEventPublisher --> EventStore
+    PendingEventPublisher --> EventPublisher
+```
+
+- Entradas y salidas se alternan, y cada fichaje es posterior al anterior de la misma persona.
+- El fichaje normal (`DEVICE`) usa siempre la hora del servidor. El manual (`MANUAL`) lleva una fecha y hora pasadas y está previsto para administración.
+- Una salida olvidada se corrige añadiendo una salida manual; hasta entonces no se admite otra entrada.
+- Para entrar hay que estar de alta en ese momento y el edificio debe estar activo. Salir se permite siempre, para no dejar a nadie dentro.
+- La base de datos impide dos eventos con el mismo número de secuencia para una persona. Si dos fichajes llegan a la vez, aunque sea a instancias distintas, sólo se guarda uno.
+- Cada evento se guarda en la misma transacción que su aviso pendiente de publicar. El envío a ActiveMQ todavía no está conectado.
+
+### Límites del registro
+
+- Un fichaje equivocado no se puede borrar ni insertar otro antes del último.
+- La ruta del fichaje manual no está protegida: el sistema no tiene inicio de sesión.
 
 ## Cálculo de presencia
 
@@ -284,7 +357,7 @@ Las peticiones y respuestas usan JSON. Cada respuesta indica en `X-Node` la inst
 | `GET /employees/{id}` | — | 200 empleado | 404 `EMPLOYEE_NOT_FOUND` |
 | `DELETE /employees/{id}` | — | 204 | 404 `EMPLOYEE_NOT_FOUND` |
 
-El identificador tiene entre 2 y 20 mayúsculas, números o guiones. Dar de baja no borra: queda `active` a `false`, se conserva la fecha y el identificador no se reutiliza.
+El identificador tiene entre 2 y 20 mayúsculas, números o guiones. Dar de baja no borra: queda `active` a `false` y el identificador no se reutiliza. En los empleados, `deactivatedAt` indica además el instante de la baja.
 
 ### schedule-service
 
@@ -296,7 +369,7 @@ El identificador tiene entre 2 y 20 mayúsculas, números o guiones. Dar de baja
 | `POST /schedules/assignments` | `{"employeeId":"U101","scheduleId":"...","from":"2027-01-04","to":"2027-01-31"}`, con `to` opcional | 201 asignación con `id` | 404 `EMPLOYEE_NOT_FOUND`, `SCHEDULE_NOT_FOUND`; 409 `EMPLOYEE_INACTIVE`, `ASSIGNMENT_OVERLAP`, `SHIFT_OVERLAP`, `ASSIGNMENT_CONFLICT`; 503 `SERVICE_UNAVAILABLE` |
 | `GET /schedules/assignments` | `employeeId` | 200 `{"assignments":[...]}` | 400 |
 | `PUT /schedules/assignments/{id}/end` | `{"date":"2027-01-31"}` | 200 asignación | 404 `ASSIGNMENT_NOT_FOUND`, 409 `DATE_OUT_OF_ASSIGNMENT` |
-| `GET /schedules/expected` | `employeeId`, `from`, `to`, hasta 400 días | 200 `{"shifts":[{"date":"2027-01-04","type":"REGULAR","start":"2027-01-04T08:00:00Z","end":"2027-01-04T16:00:00Z"}]}` | 409 `NO_ASSIGNED_SCHEDULE`, `DATE_OUT_OF_ASSIGNMENT` |
+| `GET /schedules/expected` | `employeeId`, `from`, `to`, hasta 400 días | 200 `{"shifts":[{"date":"2027-01-04","type":"REGULAR","start":"2027-01-04T08:00:00Z","end":"2027-01-04T16:00:00Z"}]}` | 404 `EMPLOYEE_NOT_FOUND`; 409 `NO_ASSIGNED_SCHEDULE`, `DATE_OUT_OF_ASSIGNMENT`; 503 `SERVICE_UNAVAILABLE` |
 | `POST /schedules/holidays` | `{"date":"2027-01-06","name":"Epifanía"}` | 201 festivo | 409 `HOLIDAY_ALREADY_EXISTS` |
 | `GET /schedules/holidays` | — | 200 `{"holidays":[...]}` | — |
 | `DELETE /schedules/holidays/{date}` | — | 204 | 404 `HOLIDAY_NOT_FOUND` |
@@ -317,6 +390,21 @@ Un ejemplo de cada tipo de horario:
 {"name":"Hospital","type":"ROTATING","worksOnHolidays":true,"cycleStart":"2027-01-04","cycle":[{"type":"REGULAR","start":"22:00","end":"06:00"},{"type":"REGULAR","start":"22:00","end":"06:00"},{"type":"REST"},{"type":"GUARD","start":"08:00","end":"08:00"},{"type":"REST"},{"type":"REST"}]}
 ```
 
+### tracking-service
+
+| Operación | Cuerpo | Respuesta | Errores |
+|---|---|---|---|
+| `POST /tracking/events` | `{"employeeId":"U101","buildingId":"A20","type":"IN"}` | 201 evento | 400 `INVALID_REQUEST`; 404 `EMPLOYEE_NOT_FOUND`, `BUILDING_NOT_FOUND`; 409 `EMPLOYEE_INACTIVE`, `BUILDING_INACTIVE`, `DUPLICATE_CLOCK_IN`, `CLOCK_OUT_WITHOUT_CLOCK_IN`, `EVENT_OUT_OF_ORDER`, `TRACKING_CONFLICT`; 503 `SERVICE_UNAVAILABLE` |
+| `POST /tracking/events/manual` | El anterior más `"ts":"2027-01-04T08:00:00Z"` | 201 evento | Los anteriores y 409 `EVENT_IN_FUTURE` |
+| `GET /tracking/employees/{id}/state` | — | 200 `{"inside":true,"lastEvent":{...}}` | 404 `EMPLOYEE_NOT_FOUND`, 503 `SERVICE_UNAVAILABLE` |
+| `GET /tracking/employees/{id}/events` | — | 200 `{"events":[...]}` | 404 `EMPLOYEE_NOT_FOUND`, 503 `SERVICE_UNAVAILABLE` |
+
+`type` es `IN` o `OUT`. `ts` admite `Z` o un desfase como `+01:00`; enviarlo en el fichaje normal produce `INVALID_REQUEST`. `TRACKING_CONFLICT` indica que otro fichaje de la misma persona se guardó a la vez. Un evento tiene esta forma:
+
+```json
+{"id":"9dfc8bfc-2b1b-416c-9a9f-11a6be4394d2","employeeId":"U101","buildingId":"A20","sequence":1,"ts":"2027-01-04T08:00:00Z","type":"IN","origin":"DEVICE"}
+```
+
 ## Ejecutar los servicios
 
 Cada servicio recibe la ruta de su fichero de configuración, con puerto, identificador de instancia y base de datos. Los comandos se lanzan desde la raíz del proyecto, cada uno en su terminal:
@@ -326,6 +414,7 @@ mvn package
 java -jar applications/employee-service/target/employee-service-1.0-SNAPSHOT.jar applications/employee-service/configuration.json
 java -jar applications/building-service/target/building-service-1.0-SNAPSHOT.jar applications/building-service/configuration.json
 java -jar applications/schedule-service/target/schedule-service-1.0-SNAPSHOT.jar applications/schedule-service/configuration.json
+java -jar applications/tracking-service/target/tracking-service-1.0-SNAPSHOT.jar applications/tracking-service/configuration.json
 ```
 
 | Servicio | Puerto | Base de datos |
@@ -333,8 +422,9 @@ java -jar applications/schedule-service/target/schedule-service-1.0-SNAPSHOT.jar
 | `employee-service` | 8071 | `data/employees.db` |
 | `building-service` | 8072 | `data/buildings.db` |
 | `schedule-service` | 8073 | `data/schedules.db` |
+| `tracking-service` | 8074 | `data/tracking.db` |
 
-`schedule-service` consulta a `employee-service` por HTTP al asignar un horario; su dirección y la zona horaria también están en la configuración. Cada servicio crea su base de datos SQLite y sólo accede a la suya. La carpeta `data/` no se publica.
+`schedule-service` consulta a `employee-service` por HTTP, y `tracking-service` a `employee-service` y `building-service`. Sus direcciones y la zona horaria de los horarios también están en la configuración. Cada servicio crea su base de datos SQLite y sólo accede a la suya. La carpeta `data/` no se publica.
 
 ## Pruebas
 
@@ -345,16 +435,6 @@ mvn test
 `EmbeddedBrokerTest` arranca un ActiveMQ temporal y comprueba que los mensajes sobreviven a un reinicio y que se vuelven a entregar si no se confirma su procesamiento.
 
 `ExternalBrokerTest` sólo se ejecuta si existe la variable `BROKER_URL`; sin ella aparece como omitida.
-
-## Ejecutar tracking-service
-
-Los argumentos son el puerto y el identificador de la instancia, que se devuelve en la cabecera `X-Node`.
-
-```shell
-mvn package
-java -jar applications/tracking-service/target/tracking-service-1.0-SNAPSHOT.jar 8074 tracking-1
-curl -i http://localhost:8074/health
-```
 
 ## Ejecutar el broker
 
