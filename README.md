@@ -204,7 +204,7 @@ classDiagram
 
 ### De los fichajes a las horas
 
-- `EventHistory` ordena los fichajes por su número de secuencia, no por orden de llegada, e ignora los repetidos. Si falta uno, calcula sólo hasta el hueco y lo indica; cuando llega, el resultado se corrige.
+- `EventHistory` contiene los fichajes de una sola persona. Los ordena por su número de secuencia, no por orden de llegada, e ignora los repetidos. Si falta uno, calcula sólo hasta el hueco y lo indica; cuando llega, el resultado se corrige.
 - Cada entrada y su salida forman una estancia (`Stay`). Cuenta entera en la jornada con la que más coincide.
 - Las horas trabajadas son la suma de las estancias cerradas. Una entrada sin salida no suma horas.
 - La desviación es trabajadas menos esperadas. Los totales de un periodo sólo incluyen jornadas terminadas.
@@ -237,8 +237,10 @@ Cada incidencia es una clase `IncidentRule`; añadir otra no modifica las existe
 | `PRESENT` | Ha entrado y no ha salido |
 | `PENDING_CLOCK_OUT` | Sigue dentro después de terminar su jornada |
 | `LATE` | Su turno ha empezado y aún no ha llegado |
-| `ABSENT` | Se ha ido en mitad del turno, o faltó al último turno terminado hoy |
+| `ABSENT` | Su turno sigue en curso y se ha ido antes de terminarlo |
 | `OFF_DUTY` | Fuera de turno |
+
+El estado describe sólo el momento de la consulta. Quien no acudió a un turno aparece como `LATE` mientras dura y como `OFF_DUTY` cuando termina; la falta queda registrada como incidencia `ABSENCE` de ese día.
 
 ### Límites del cálculo
 

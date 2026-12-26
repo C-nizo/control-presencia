@@ -7,20 +7,14 @@ import software.ulpgc.presence.architecture.model.Workday;
 
 import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDate;
-import java.time.ZoneId;
-import java.util.Comparator;
 import java.util.List;
-import java.util.Optional;
 
 import static software.ulpgc.presence.architecture.model.PresenceStatus.*;
 
 public class PresenceStatusCalculator {
-    private final ZoneId zone;
     private final Duration tolerance;
 
-    public PresenceStatusCalculator(ZoneId zone, Duration tolerance) {
-        this.zone = zone;
+    public PresenceStatusCalculator(Duration tolerance) {
         this.tolerance = tolerance;
     }
 
@@ -35,26 +29,12 @@ public class PresenceStatusCalculator {
     }
 
     private PresenceStatus statusWhileOutside(List<Workday> workdays) {
-        return currentShiftStatus(workdays)
-                .or(() -> lastFinishedShiftStatus(workdays))
-                .orElse(OFF_DUTY);
-    }
-
-    private Optional<PresenceStatus> currentShiftStatus(List<Workday> workdays) {
         return workdays.stream()
                 .flatMap(workday -> workday.shifts().stream()
                         .filter(shift -> isCurrent(shift, workday.observedAt()))
                         .map(shift -> statusDuring(shift, workday)))
-                .findFirst();
-    }
-
-    private Optional<PresenceStatus> lastFinishedShiftStatus(List<Workday> workdays) {
-        return workdays.stream()
-                .flatMap(workday -> workday.finishedShifts().stream()
-                        .filter(shift -> endedToday(shift, workday.observedAt()))
-                        .map(shift -> new FinishedShift(shift.end(), workday.staysDuring(shift).isEmpty())))
-                .max(Comparator.comparing(FinishedShift::end))
-                .map(shift -> shift.missed() ? ABSENT : OFF_DUTY);
+                .findFirst()
+                .orElse(OFF_DUTY);
     }
 
     private PresenceStatus statusDuring(ExpectedShift shift, Workday workday) {
@@ -65,12 +45,5 @@ public class PresenceStatusCalculator {
 
     private boolean isCurrent(ExpectedShift shift, Instant now) {
         return !shift.start().isAfter(now) && shift.end().isAfter(now);
-    }
-
-    private boolean endedToday(ExpectedShift shift, Instant now) {
-        return LocalDate.ofInstant(shift.end(), zone).equals(LocalDate.ofInstant(now, zone));
-    }
-
-    private record FinishedShift(Instant end, boolean missed) {
     }
 }

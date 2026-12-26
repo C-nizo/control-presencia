@@ -15,7 +15,7 @@ import static software.ulpgc.presence.architecture.model.PresenceStatus.*;
 class PresenceStatusCalculatorTest {
     private static final ZoneId ZONE = ZoneId.of("Atlantic/Canary");
     private final WorkdayAssembler assembler = new WorkdayAssembler(ZONE);
-    private final PresenceStatusCalculator calculator = new PresenceStatusCalculator(ZONE, Duration.ofMinutes(5));
+    private final PresenceStatusCalculator calculator = new PresenceStatusCalculator(Duration.ofMinutes(5));
     private final List<ExpectedShift> office = officeOn("2027-01-04");
     private final List<ExpectedShift> shop = shopOn("2027-01-04");
 
@@ -50,9 +50,17 @@ class PresenceStatusCalculatorTest {
     }
 
     @Test
-    void isAbsentForTheRestOfTheDayAfterMissingAShift() {
-        assertEquals(ABSENT, statusAt("2027-01-04T18:00", office));
-        assertEquals(OFF_DUTY, statusAt("2027-01-05T07:00", office));
+    void aMissedShiftIsAnIncidentAndNotACurrentStatus() {
+        PresenceReporter reporter = new PresenceReporter(assembler, IncidentDetector.withTolerance(Duration.ofMinutes(5)));
+        assertEquals(LATE, statusAt("2027-01-04T15:59", office));
+        assertEquals(OFF_DUTY, statusAt("2027-01-04T16:00", office));
+        assertEquals(List.of(IncidentType.ABSENCE), reporter.report(period("2027-01-04", "2027-01-04"), office, List.of(), at("2027-01-04T16:00")).incidents().stream().map(Incident::type).toList());
+    }
+
+    @Test
+    void pastIncidentsDoNotChangeTheCurrentStatus() {
+        List<ExpectedShift> shifts = List.of(office.getFirst(), officeOn("2027-01-05").getFirst());
+        assertEquals(PRESENT, statusAt("2027-01-05T10:00", shifts, openStay("2027-01-05T08:00")));
     }
 
     @Test
