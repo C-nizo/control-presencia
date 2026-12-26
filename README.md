@@ -8,7 +8,7 @@ El proyecto está en construcción. Este documento crece con cada incremento y s
 
 - JDK 27
 - Maven 3.9 o posterior, ejecutándose con ese JDK
-- Docker Desktop con Docker Compose, para el broker de mensajería
+- Docker Desktop con Docker Compose, para NGINX, Consul y ActiveMQ
 
 ## Módulos
 
@@ -17,7 +17,55 @@ El proyecto está en construcción. Este documento crece con cada incremento y s
 - `applications/presence-service`: recibe los fichajes y calcula horas, estado e incidencias.
 - `applications/schedule-service`: horarios, asignaciones, festivos y turnos esperados.
 - `applications/tracking-service`: fichajes de entrada y salida, normales y manuales, y estado de cada persona.
+- `load-balancer`: configuración de NGINX y Consul.
 - `message-broker`: configuración de ActiveMQ Classic 6.2.0.
+
+## Arquitectura
+
+```mermaid
+flowchart LR
+    client["Clientes HTTP"]
+    subgraph docker["Docker"]
+        nginx["NGINX :8070<br/>entrada y balanceo"]
+        consul["Consul :8510<br/>registro y salud"]
+        activemq["ActiveMQ :61616<br/>cola tracking.events"]
+    end
+    subgraph services["Servicios Java"]
+        employee["employee-service :8071"]
+        building["building-service :8072"]
+        schedule["schedule-service :8073"]
+        tracking1["tracking-service :8074"]
+        tracking2["tracking-service :8075"]
+        presence["presence-service :8076"]
+    end
+    client -->|"HTTP y JSON"| nginx
+    nginx -->|"/api/employees"| employee
+    nginx -->|"/api/buildings"| building
+    nginx -->|"/api/schedules"| schedule
+    nginx -->|"/api/tracking"| tracking1
+    nginx -->|"/api/tracking"| tracking2
+    nginx -->|"/api/presence"| presence
+    tracking1 -->|"fichajes"| activemq
+    tracking2 -->|"fichajes"| activemq
+    activemq -->|"fichajes"| presence
+    services -.->|"consultas entre servicios"| nginx
+    services -.->|"registro"| consul
+    consul -.->|"/health"| services
+    nginx -.->|"DNS: instancias sanas"| consul
+```
+
+1. Al arrancar, cada instancia se registra en Consul con su identificador, dirección, puerto y comprobación de salud. Si el registro falla, la instancia se detiene.
+2. Consul consulta `/health` cada 5 segundos y retira de su DNS las instancias que fallan varias comprobaciones seguidas. Un fallo aislado no basta.
+3. NGINX pregunta a ese DNS qué instancias están sanas y reparte las peticiones entre ellas, sin reiniciarse ni cambiar su configuración. Si una acaba de caer y aún no se ha retirado, prueba con la otra.
+
+Las llamadas entre servicios también entran por NGINX. Ningún servicio abre la base de datos de otro ni importa sus clases. Las dos instancias de `tracking-service` comparten la misma base de datos, así que cualquiera puede atender a cualquier persona.
+
+### Límites del despliegue
+
+- Hay un solo NGINX, un solo Consul y un solo ActiveMQ: se comprueba la caída de una réplica, no la de estas piezas de entrada.
+- Consul funciona en modo de desarrollo y no guarda los registros. Si se reinicia, hay que arrancar de nuevo los servicios.
+- Si una réplica cae mientras atiende un fichaje, NGINX no lo repite y la respuesta es un error. Antes de volver a fichar conviene consultar el estado, porque puede haberse guardado.
+- Las réplicas comparten un archivo SQLite, por lo que deben estar en el mismo equipo.
 
 ## Modelo de horarios
 
@@ -379,7 +427,7 @@ El estado describe sólo el momento de la consulta. Quien no acudió a un turno 
 
 ## Contratos HTTP
 
-Las peticiones y respuestas usan JSON. Cada respuesta indica en `X-Node` la instancia que la atendió, y `GET /health` comprueba el estado.
+Las peticiones y respuestas usan JSON. La entrada pública es `http://localhost:8070/api`, a la que se añaden las rutas de las tablas. Cada respuesta indica en `X-Node` la instancia que la atendió, y `GET /health` comprueba el estado.
 
 ### employee-service y building-service
 
@@ -461,28 +509,56 @@ Las duraciones usan el formato ISO 8601: `PT7H40M` son 7 h 40 min. Un resumen de
 
 ## Ejecutar los servicios
 
-Cada servicio recibe la ruta de su fichero de configuración, con puerto, identificador de instancia y base de datos. Los comandos se lanzan desde la raíz del proyecto, cada uno en su terminal:
+NGINX, Consul y ActiveMQ se ejecutan en contenedores; los servicios Java, directamente en el equipo. Los comandos se lanzan desde la raíz del proyecto.
+
+Primero se compila y se arrancan los contenedores, con las credenciales que se elijan para el [broker](#ejecutar-el-broker):
+
+```powershell
+mvn package
+$env:BROKER_USER = "presence"
+$env:BROKER_PASSWORD = "<contraseña>"
+docker compose -f load-balancer/compose.yaml up -d --wait
+docker compose -f message-broker/compose.yaml up -d --wait
+```
+
+Después, cada servicio en su propia terminal. Recibe la ruta de su fichero de configuración:
 
 ```shell
-mvn package
 java -jar applications/employee-service/target/employee-service-1.0-SNAPSHOT.jar applications/employee-service/configuration.json
 java -jar applications/building-service/target/building-service-1.0-SNAPSHOT.jar applications/building-service/configuration.json
 java -jar applications/schedule-service/target/schedule-service-1.0-SNAPSHOT.jar applications/schedule-service/configuration.json
 java -jar applications/tracking-service/target/tracking-service-1.0-SNAPSHOT.jar applications/tracking-service/configuration.json
+java -jar applications/tracking-service/target/tracking-service-1.0-SNAPSHOT.jar applications/tracking-service/configuration-2.json
 java -jar applications/presence-service/target/presence-service-1.0-SNAPSHOT.jar applications/presence-service/configuration.json
 ```
 
-| Servicio | Puerto | Base de datos |
+Las terminales de `tracking-service` y `presence-service` necesitan también `BROKER_USER` y `BROKER_PASSWORD`. Estos servicios pueden arrancar antes que ActiveMQ, pero todos necesitan que Consul esté en marcha.
+
+| Componente | Puerto | Base de datos |
 |---|---|---|
+| NGINX, entrada pública | 8070 | — |
 | `employee-service` | 8071 | `data/employees.db` |
 | `building-service` | 8072 | `data/buildings.db` |
 | `schedule-service` | 8073 | `data/schedules.db` |
-| `tracking-service` | 8074 | `data/tracking.db` |
+| `tracking-service` | 8074 y 8075 | `data/tracking.db` |
 | `presence-service` | 8076 | `data/presence.db` |
+| Consul, API e interfaz web | 8510 | — |
+| ActiveMQ | 61616 | Volumen de Docker |
 
-`schedule-service` consulta a `employee-service` por HTTP, `tracking-service` a `employee-service` y `building-service`, y `presence-service` a `schedule-service`. Sus direcciones, la de ActiveMQ y la zona horaria de los horarios también están en la configuración. Cada servicio crea su base de datos SQLite y sólo accede a la suya. La carpeta `data/` no se publica.
+La configuración contiene el puerto, el identificador de la instancia, la base de datos, la dirección de entrada a los demás servicios, la de Consul, la de ActiveMQ y la zona horaria, según lo que use cada uno. Cada servicio crea su base de datos SQLite; la carpeta `data/` no se publica.
 
-`tracking-service` y `presence-service` necesitan además las variables `BROKER_USER` y `BROKER_PASSWORD` del [broker](#ejecutar-el-broker). Pueden arrancar antes que él.
+Una instancia recién arrancada recibe peticiones en unos segundos, cuando Consul la da por sana. Para ver el reparto, se repite esta consulta y se observa cómo cambia `X-Node`:
+
+```shell
+curl -i http://localhost:8070/api/tracking/employees/U101/state
+```
+
+Para detener los contenedores:
+
+```shell
+docker compose -f load-balancer/compose.yaml down
+docker compose -f message-broker/compose.yaml down
+```
 
 ## Pruebas
 
