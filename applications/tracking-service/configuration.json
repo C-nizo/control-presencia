@@ -3,5 +3,6 @@
   "node": "tracking-1",
   "database": "data/tracking.db",
   "employeeServiceUrl": "http://localhost:8071",
-  "buildingServiceUrl": "http://localhost:8072"
+  "buildingServiceUrl": "http://localhost:8072",
+  "brokerUrl": "tcp://localhost:61616"
 }

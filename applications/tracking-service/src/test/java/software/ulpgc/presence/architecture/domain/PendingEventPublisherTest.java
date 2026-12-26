@@ -3,6 +3,7 @@ package software.ulpgc.presence.architecture.domain;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import software.ulpgc.presence.architecture.model.*;
+import software.ulpgc.presence.architecture.ports.out.EventStore;
 import software.ulpgc.presence.infrastructure.adapters.out.InMemoryEventStore;
 
 import java.time.Instant;
@@ -42,6 +43,21 @@ class PendingEventPublisherTest {
         assertEquals(List.of(second), events.findPending());
         new PendingEventPublisher(events, published::add).publishAll();
         assertEquals(List.of(first, second), published);
+    }
+
+    @Test
+    void publishesAgainAnEventWhoseConfirmationWasLost() {
+        EventStore interrupted = new InMemoryEventStore() {
+            @Override
+            public synchronized void markPublished(TrackingEventId id) {
+                throw new IllegalStateException("Service interrupted");
+            }
+        };
+        interrupted.add(first);
+        PendingEventPublisher publisher = new PendingEventPublisher(interrupted, published::add);
+        assertThrows(IllegalStateException.class, publisher::publishAll);
+        assertThrows(IllegalStateException.class, publisher::publishAll);
+        assertEquals(List.of(first, first), published);
     }
 
     private static TrackingEvent eventOf(String employee) {
