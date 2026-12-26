@@ -4,6 +4,7 @@
   "database": "data/presence.db",
   "zone": "Atlantic/Canary",
   "toleranceMinutes": 5,
-  "scheduleServiceUrl": "http://localhost:8073",
-  "brokerUrl": "failover:(tcp://localhost:61616)?maxReconnectDelay=5000"
+  "scheduleServiceUrl": "http://localhost:8070/api",
+  "brokerUrl": "failover:(tcp://localhost:61616)?maxReconnectDelay=5000",
+  "consulUrl": "http://localhost:8510"
 }

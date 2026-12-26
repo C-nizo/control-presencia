@@ -3,5 +3,6 @@
   "node": "schedule-1",
   "database": "data/schedules.db",
   "zone": "Atlantic/Canary",
-  "employeeServiceUrl": "http://localhost:8071"
+  "employeeServiceUrl": "http://localhost:8070/api",
+  "consulUrl": "http://localhost:8510"
 }

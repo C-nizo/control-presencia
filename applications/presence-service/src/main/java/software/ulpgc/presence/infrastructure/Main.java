@@ -1,10 +1,12 @@
 package software.ulpgc.presence.infrastructure;
 
+import io.javalin.Javalin;
 import software.ulpgc.presence.architecture.domain.EventRecorder;
 import software.ulpgc.presence.architecture.domain.PresenceEvaluator;
 import software.ulpgc.presence.architecture.operations.RecordEventOperation;
 import software.ulpgc.presence.architecture.ports.out.EventStore;
 import software.ulpgc.presence.infrastructure.adapters.in.ActiveMqEventSubscriber;
+import software.ulpgc.presence.infrastructure.adapters.out.ConsulServiceRegistrar;
 import software.ulpgc.presence.infrastructure.adapters.out.HttpScheduleService;
 import software.ulpgc.presence.infrastructure.adapters.out.SqliteEventStore;
 
@@ -16,11 +18,23 @@ import java.time.Duration;
 import java.time.ZoneId;
 
 public class Main {
-    static void main(String[] args) throws IOException {
+    private static final String SERVICE_NAME = "presence-service";
+
+    static void main(String[] args) throws IOException, InterruptedException {
         Configuration configuration = Configuration.from(Path.of(args[0]));
         EventStore events = SqliteEventStore.at(Path.of(configuration.database()));
-        new PresenceService(configuration.node(), events, evaluatorFor(configuration)).createApp().start(configuration.port());
+        Javalin app = new PresenceService(configuration.node(), events, evaluatorFor(configuration)).createApp().start(configuration.port());
+        register(configuration, app);
         subscriberFor(configuration, events).subscribe();
+    }
+
+    private static void register(Configuration configuration, Javalin app) throws IOException, InterruptedException {
+        try {
+            new ConsulServiceRegistrar(configuration.consulUrl()).register(configuration.node(), SERVICE_NAME, configuration.port());
+        } catch (IOException | InterruptedException | RuntimeException e) {
+            app.stop();
+            throw e;
+        }
     }
 
     private static PresenceEvaluator evaluatorFor(Configuration configuration) {

@@ -1,5 +1,6 @@
 {
   "port": 8071,
   "node": "employee-1",
-  "database": "data/employees.db"
+  "database": "data/employees.db",
+  "consulUrl": "http://localhost:8510"
 }
