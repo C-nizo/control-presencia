@@ -1,0 +1,7 @@
+{
+  "port": 8074,
+  "node": "tracking-1",
+  "database": "data/tracking.db",
+  "employeeServiceUrl": "http://localhost:8071",
+  "buildingServiceUrl": "http://localhost:8072"
+}
