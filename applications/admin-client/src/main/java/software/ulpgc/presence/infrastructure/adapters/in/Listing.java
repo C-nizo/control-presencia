@@ -16,7 +16,7 @@ class Listing<T> extends JPanel {
     private final DataTable<T> table;
     private final Notice notice;
     private final String empty;
-    private CompletableFuture<List<T>> latest = CompletableFuture.completedFuture(List.of());
+    private final LatestTask latest = new LatestTask();
 
     Listing(String name, String empty, Function<T, List<String>> cells, String... columns) {
         super(new BorderLayout(0, 12));
@@ -42,9 +42,8 @@ class Listing<T> extends JPanel {
     }
 
     void load(CompletableFuture<List<T>> task) {
-        latest = task;
         notice.progress("Cargando…");
-        UiTask.run(task, items -> loaded(task, items), failure -> failed(task, failure));
+        latest.run(task, this::showItems, this::failed);
     }
 
     void showItems(List<T> items) {
@@ -61,12 +60,7 @@ class Listing<T> extends JPanel {
         return table.selected().orElseThrow(() -> new InvalidInputException("Selecciona primero una fila de la lista."));
     }
 
-    private void loaded(CompletableFuture<List<T>> task, List<T> items) {
-        if (task == latest) showItems(items);
-    }
-
-    private void failed(CompletableFuture<List<T>> task, Failure failure) {
-        if (task != latest) return;
+    private void failed(Failure failure) {
         table.showItems(List.of());
         notice.error("No se ha podido cargar la lista. " + FailureText.of(failure));
     }

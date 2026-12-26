@@ -10,32 +10,27 @@ import software.ulpgc.presence.architecture.ports.in.DirectoryInteraction;
 import software.ulpgc.presence.architecture.ports.in.ManualClockingInteraction;
 
 import java.awt.Color;
-import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
 
 class ManualClockingSection extends Section {
     private static final String CHOOSE_EMPLOYEE = "Elige un empleado.";
     private final Selector<DirectoryEntry> employee = new Selector<>("employee", entry -> entry.id() + " · " + entry.name());
-    private final Selector<DirectoryEntry> building = new Selector<>("building", entry -> entry.id() + " · " + entry.name());
-    private final DateField date = new DateField("date");
-    private final TimeField time = new TimeField("time", "");
     private final StatusBadge status = new StatusBadge("status");
     private final FlatButton clockIn = FlatButton.primary("Añadir entrada", "clock-in");
     private final FlatButton clockOut = FlatButton.primary("Añadir salida", "clock-out");
     private final FlatButton check = FlatButton.secondary("Comprobar estado", "check");
     private final Notice notice = new Notice("form-notice", Form.WIDTH);
+    private final LatestTask latest = new LatestTask();
     private final Listing<TrackingEvent> listing;
     private final ManualClockingInteraction clockings;
     private final DirectoryInteraction employees;
     private final DirectoryInteraction buildings;
-    private final ZoneId zone;
+    private final ClockingFields fields;
     private final DateTimeFormatter moment;
     private Optional<EmployeeTrack> confirmed = Optional.empty();
-    private CompletableFuture<EmployeeTrack> latest = new CompletableFuture<>();
     private Runnable pendingCheck = this::showTrack;
 
     ManualClockingSection(ManualClockingInteraction clockings, DirectoryInteraction employees, DirectoryInteraction buildings, ZoneId zone) {
@@ -43,19 +38,15 @@ class ManualClockingSection extends Section {
         this.clockings = clockings;
         this.employees = employees;
         this.buildings = buildings;
-        this.zone = zone;
+        this.fields = new ClockingFields(zone);
         this.moment = DateTimeFormatter.ofPattern("dd/MM/uuuu HH:mm").withZone(zone);
         this.listing = new Listing<>("events", "Todavía no hay fichajes.", this::cellsOf, "Momento", "Tipo", "Edificio", "Origen");
-        arrange("Corrige un olvido añadiendo el fichaje que falta. Los anteriores no se modifican.", listing, new Form("Nuevo fichaje")
-                .field("Empleado", employee)
-                .compact(status)
-                .field("Edificio", building)
-                .field("Fecha", date)
-                .field("Hora", time)
-                .hint("Debe ser posterior al último fichaje y no puede ser futura.")
-                .actions(clockIn, clockOut)
-                .item(notice)
-                .actions(check));
+        arrange("Corrige un olvido añadiendo el fichaje que falta. Los anteriores no se modifican.", listing,
+                fields.addTo(new Form("Nuevo fichaje").field("Empleado", employee).compact(status))
+                        .hint("Debe ser posterior al último fichaje y no puede ser futura.")
+                        .actions(clockIn, clockOut)
+                        .item(notice)
+                        .actions(check));
         employee.addActionListener(event -> employeeChanged());
         clockIn.addActionListener(event -> submit(Clocking.Type.IN));
         clockOut.addActionListener(event -> submit(Clocking.Type.OUT));
@@ -70,7 +61,7 @@ class ManualClockingSection extends Section {
             employee.showChoices(found);
             showTrack();
         }, failure -> notice.error(FailureText.of(failure)));
-        UiTask.run(buildings.findAll(), building::showChoices, failure -> notice.error(FailureText.of(failure)));
+        UiTask.run(buildings.findAll(), fields::showBuildings, failure -> notice.error(FailureText.of(failure)));
     }
 
     private void employeeChanged() {
@@ -84,28 +75,17 @@ class ManualClockingSection extends Section {
     }
 
     private void findTrack(DirectoryEntry entry) {
-        CompletableFuture<EmployeeTrack> task = clockings.findTrack(entry);
-        latest = task;
         listing.showNothing("Cargando…");
-        UiTask.run(task, track -> {
-            if (task == latest) confirm(track);
-        }, failure -> {
-            if (task == latest) unconfirmed(FailureText.of(failure), this::showTrack);
-        });
+        latest.run(clockings.findTrack(entry), this::confirm, failure -> unconfirmed(FailureText.of(failure), this::showTrack));
     }
 
     private void submit(Clocking.Type type) {
         try {
-            Clocking clocking = clockingOf(type);
+            Clocking clocking = fields.clocking(type);
             confirmed.ifPresent(track -> record(track, clocking));
         } catch (InvalidInputException e) {
             notice.error(e.getMessage());
         }
-    }
-
-    private Clocking clockingOf(Clocking.Type type) {
-        Instant ts = date.date().atTime(time.time()).atZone(zone).toInstant();
-        return Clocking.manual(building.required("Elige un edificio.").id(), ts, type);
     }
 
     private void record(EmployeeTrack track, Clocking clocking) {
