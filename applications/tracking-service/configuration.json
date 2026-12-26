@@ -1,0 +1,9 @@
+{
+  "port": 8074,
+  "node": "tracking-1",
+  "database": "data/tracking.db",
+  "employeeServiceUrl": "http://localhost:8070/api",
+  "buildingServiceUrl": "http://localhost:8070/api",
+  "brokerUrl": "tcp://localhost:61616",
+  "consulUrl": "http://localhost:8510"
+}
