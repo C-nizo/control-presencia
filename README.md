@@ -14,7 +14,7 @@ El proyecto está en construcción. Este documento crece con cada incremento y s
 
 - `applications/employee-service`: empleados, con alta, consulta y baja.
 - `applications/building-service`: edificios donde se ficha, con alta, consulta y baja.
-- `applications/presence-service`: horas trabajadas, estados e incidencias. De momento sólo contiene el dominio.
+- `applications/presence-service`: recibe los fichajes y calcula horas, estado e incidencias.
 - `applications/schedule-service`: horarios, asignaciones, festivos y turnos esperados.
 - `applications/tracking-service`: fichajes de entrada y salida, normales y manuales, y estado de cada persona.
 - `message-broker`: configuración de ActiveMQ Classic 6.2.0.
@@ -219,16 +219,51 @@ classDiagram
 - Una salida olvidada se corrige añadiendo una salida manual; hasta entonces no se admite otra entrada.
 - Para entrar hay que estar de alta en ese momento y el edificio debe estar activo. Salir se permite siempre, para no dejar a nadie dentro.
 - La base de datos impide dos eventos con el mismo número de secuencia para una persona. Si dos fichajes llegan a la vez, aunque sea a instancias distintas, sólo se guarda uno.
-- Cada evento se guarda en la misma transacción que su aviso pendiente de publicar. El envío a ActiveMQ todavía no está conectado.
+- Cada evento se guarda en la misma transacción que su aviso pendiente de publicar.
 
 ### Límites del registro
 
 - Un fichaje equivocado no se puede borrar ni insertar otro antes del último.
 - La ruta del fichaje manual no está protegida: el sistema no tiene inicio de sesión.
 
+## Mensajería entre servicios
+
+`tracking-service` publica cada fichaje en ActiveMQ y `presence-service` lo recibe y guarda su propia copia para calcular. Ninguno conoce al otro: sólo comparten la cola `tracking.events` y el formato del mensaje, que es el evento de los [contratos](#tracking-service).
+
+```mermaid
+sequenceDiagram
+    participant C as Cliente
+    participant T as tracking-service
+    participant A as ActiveMQ
+    participant P as presence-service
+    C->>T: Fichaje
+    T->>T: Guarda evento y aviso pendiente
+    T-->>C: 201
+    loop Cada segundo, si hay pendientes
+        T->>A: Publica el evento
+        A-->>T: Confirma que lo ha guardado
+        T->>T: Borra el aviso pendiente
+    end
+    A->>P: Entrega el evento
+    P->>P: Lo guarda si no lo tenía
+    P-->>A: Confirma
+```
+
+| Situación | Qué ocurre |
+|---|---|
+| ActiveMQ está caído | Se puede seguir fichando. Los eventos quedan pendientes en la base de datos y se envían cuando vuelve |
+| `tracking-service` se detiene con pendientes | Los envía al arrancar |
+| `presence-service` está parado | ActiveMQ conserva los mensajes |
+| Se corta entre enviar y borrar el aviso, o dos instancias envían lo mismo | El evento llega repetido y se ignora, porque su `id` ya está guardado |
+| Llega antes un evento posterior | Se guarda, pero sólo se calcula hasta el hueco y la respuesta indica `"complete":false`. Al llegar el que falta, el resultado se corrige |
+| Falla la base de datos de `presence-service` | No confirma el mensaje y lo reintenta cada segundo |
+| El mensaje no es válido o contradice a otro ya guardado | Pasa a la cola `tracking.events.rejected` y no bloquea a los demás |
+
+La entrega es «al menos una vez». No se cuentan fichajes dos veces porque cada evento se guarda una sola vez y las horas se calculan siempre a partir de los eventos guardados, sin contadores acumulados. Una consulta puede ir ligeramente por detrás del último fichaje.
+
 ## Cálculo de presencia
 
-El dominio está en `applications/presence-service`, sin HTTP, base de datos ni broker. Compara los fichajes con los turnos esperados.
+El dominio está en `applications/presence-service`. Compara los fichajes con los turnos esperados.
 
 ```mermaid
 classDiagram
@@ -341,6 +376,7 @@ El estado describe sólo el momento de la consulta. Quien no acudió a un turno 
 
 - Una pausa dentro de un turno reduce las horas, pero no genera incidencia.
 - Una entrada sin salida en un día sin turno no genera `MISSING_CLOCK_OUT`.
+- `DATE_OUT_OF_ASSIGNMENT` no aparece si la asignación terminó justo la víspera del periodo o empieza justo al día siguiente: el resumen sale vacío. Se consulta un día más a cada lado para atribuir bien las noches.
 
 ## Contratos HTTP
 
@@ -405,6 +441,23 @@ Un ejemplo de cada tipo de horario:
 {"id":"9dfc8bfc-2b1b-416c-9a9f-11a6be4394d2","employeeId":"U101","buildingId":"A20","sequence":1,"ts":"2027-01-04T08:00:00Z","type":"IN","origin":"DEVICE"}
 ```
 
+### presence-service
+
+| Operación | Parámetros | Respuesta |
+|---|---|---|
+| `GET /presence/{employeeId}/status` | — | 200 `{"complete":true,"status":"PRESENT"}` |
+| `GET /presence/{employeeId}/summary` | `from`, `to` | 200 horas esperadas, trabajadas y desviación, en total y por día |
+| `GET /presence/{employeeId}/incidents` | `from`, `to` y `type` opcional | 200 `{"complete":true,"incidents":[...]}` |
+| `GET /presence/{employeeId}/events` | `from`, `to` | 200 `{"complete":true,"events":[...]}` |
+
+Errores: 400 `INVALID_REQUEST`; 404 `EMPLOYEE_NOT_FOUND`; 409 `NO_ASSIGNED_SCHEDULE`, `DATE_OUT_OF_ASSIGNMENT`; 503 `SERVICE_UNAVAILABLE`. `events` no consulta los horarios, así que sólo produce el primero y devuelve una lista vacía si no conoce a la persona. `complete` es `false` mientras falte por llegar algún evento intermedio.
+
+Las duraciones usan el formato ISO 8601: `PT7H40M` son 7 h 40 min. Un resumen de un día:
+
+```json
+{"complete":true,"expected":"PT8H","worked":"PT7H40M","deviation":"PT-20M","days":[{"date":"2027-01-04","finished":true,"expected":"PT8H","worked":"PT7H40M","deviation":"PT-20M","incidents":[{"type":"LATE_ARRIVAL","date":"2027-01-04","start":"2027-01-04T08:00:00Z","duration":"PT20M"}]}]}
+```
+
 ## Ejecutar los servicios
 
 Cada servicio recibe la ruta de su fichero de configuración, con puerto, identificador de instancia y base de datos. Los comandos se lanzan desde la raíz del proyecto, cada uno en su terminal:
@@ -415,6 +468,7 @@ java -jar applications/employee-service/target/employee-service-1.0-SNAPSHOT.jar
 java -jar applications/building-service/target/building-service-1.0-SNAPSHOT.jar applications/building-service/configuration.json
 java -jar applications/schedule-service/target/schedule-service-1.0-SNAPSHOT.jar applications/schedule-service/configuration.json
 java -jar applications/tracking-service/target/tracking-service-1.0-SNAPSHOT.jar applications/tracking-service/configuration.json
+java -jar applications/presence-service/target/presence-service-1.0-SNAPSHOT.jar applications/presence-service/configuration.json
 ```
 
 | Servicio | Puerto | Base de datos |
@@ -423,8 +477,11 @@ java -jar applications/tracking-service/target/tracking-service-1.0-SNAPSHOT.jar
 | `building-service` | 8072 | `data/buildings.db` |
 | `schedule-service` | 8073 | `data/schedules.db` |
 | `tracking-service` | 8074 | `data/tracking.db` |
+| `presence-service` | 8076 | `data/presence.db` |
 
-`schedule-service` consulta a `employee-service` por HTTP, y `tracking-service` a `employee-service` y `building-service`. Sus direcciones y la zona horaria de los horarios también están en la configuración. Cada servicio crea su base de datos SQLite y sólo accede a la suya. La carpeta `data/` no se publica.
+`schedule-service` consulta a `employee-service` por HTTP, `tracking-service` a `employee-service` y `building-service`, y `presence-service` a `schedule-service`. Sus direcciones, la de ActiveMQ y la zona horaria de los horarios también están en la configuración. Cada servicio crea su base de datos SQLite y sólo accede a la suya. La carpeta `data/` no se publica.
+
+`tracking-service` y `presence-service` necesitan además las variables `BROKER_USER` y `BROKER_PASSWORD` del [broker](#ejecutar-el-broker). Pueden arrancar antes que él.
 
 ## Pruebas
 
@@ -432,7 +489,7 @@ java -jar applications/tracking-service/target/tracking-service-1.0-SNAPSHOT.jar
 mvn test
 ```
 
-`EmbeddedBrokerTest` arranca un ActiveMQ temporal y comprueba que los mensajes sobreviven a un reinicio y que se vuelven a entregar si no se confirma su procesamiento.
+`EventPublicationTest` y `EventSubscriptionTest` arrancan un ActiveMQ temporal y comprueban la publicación y la recepción con caídas del broker, reinicios, mensajes repetidos, desordenados y no válidos.
 
 `ExternalBrokerTest` sólo se ejecuta si existe la variable `BROKER_URL`; sin ella aparece como omitida.
 
