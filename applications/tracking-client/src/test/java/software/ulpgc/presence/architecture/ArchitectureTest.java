@@ -23,6 +23,11 @@ class ArchitectureTest {
     }
 
     @Test
+    void modelDoesNotDependOnTheDomain() throws IOException {
+        assertEquals(List.of(), importsIn(CORE.resolve("model")).stream().filter(line -> line.contains(".domain.")).toList());
+    }
+
+    @Test
     void inputAndOutputAdaptersAreIndependent() throws IOException {
         Path adapters = Path.of("src/main/java/software/ulpgc/presence/infrastructure/adapters");
         assertEquals(List.of(), importsIn(adapters.resolve("in")).stream().filter(line -> line.contains(".out.")).toList());
