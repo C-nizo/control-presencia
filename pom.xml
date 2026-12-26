@@ -8,6 +8,7 @@
     <packaging>pom</packaging>
 
     <modules>
+        <module>applications/admin-client</module>
         <module>applications/building-service</module>
         <module>applications/employee-service</module>
         <module>applications/presence-service</module>
