@@ -27,7 +27,7 @@ class ScheduleAssignerTest {
             MORNING, daily("06:00", "14:00"),
             GUARDS, RotatingSchedule.startingOn(CHANGE.minusDays(1)).guard(TimeSlot.between("08:00", "08:00")).build()
     );
-    private final ScheduleAssigner assigner = new ScheduleAssigner(new ExpectedShiftCalculator(new ShiftPlanner(ZoneId.of("Atlantic/Canary")), schedules::get));
+    private final ScheduleAssigner assigner = new ScheduleAssigner(new ExpectedShiftCalculator(new ShiftPlanner(ZoneId.of("Atlantic/Canary")), id -> new NamedSchedule(id, id.value(), false, schedules.get(id))));
 
     @Test
     void rejectsAScheduleThatStartsBeforeThePreviousNightShiftEnds() {

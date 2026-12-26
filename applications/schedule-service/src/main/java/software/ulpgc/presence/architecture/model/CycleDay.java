@@ -4,6 +4,7 @@ import java.util.List;
 
 public record CycleDay(List<Shift> shifts) {
     public CycleDay {
+        if (shifts.size() > 1) throw new IllegalArgumentException("A cycle day has one shift at most");
         shifts = List.copyOf(shifts);
     }
 

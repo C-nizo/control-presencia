@@ -31,7 +31,7 @@ public class ScheduleAssigner {
     }
 
     private List<ExpectedShift> shiftsIn(Period boundary, AssignmentHistory history) {
-        return calculator.shiftsIn(boundary, history).stream()
+        return calculator.shiftsIn(boundary, history, HolidayCalendar.empty()).stream()
                 .sorted(Comparator.comparing(ExpectedShift::start))
                 .toList();
     }
