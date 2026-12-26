@@ -8,7 +8,9 @@ import software.ulpgc.presence.architecture.ports.out.EventStore;
 import software.ulpgc.presence.infrastructure.adapters.in.ActiveMqEventSubscriber;
 import software.ulpgc.presence.infrastructure.adapters.out.ConsulServiceRegistrar;
 import software.ulpgc.presence.infrastructure.adapters.out.HttpScheduleService;
+import software.ulpgc.presence.infrastructure.adapters.out.SqliteDatabase;
 import software.ulpgc.presence.infrastructure.adapters.out.SqliteEventStore;
+import software.ulpgc.presence.infrastructure.adapters.out.SqliteJustificationStore;
 
 import java.io.IOException;
 import java.net.http.HttpClient;
@@ -22,8 +24,12 @@ public class Main {
 
     static void main(String[] args) throws IOException, InterruptedException {
         Configuration configuration = Configuration.from(Path.of(args[0]));
-        EventStore events = SqliteEventStore.at(Path.of(configuration.database()));
-        Javalin app = new PresenceService(configuration.node(), events, evaluatorFor(configuration)).createApp().start(configuration.port());
+        Clock clock = Clock.systemUTC();
+        SqliteDatabase database = SqliteDatabase.at(Path.of(configuration.database()));
+        EventStore events = new SqliteEventStore(database);
+        Javalin app = new PresenceService(configuration.node(), events, new SqliteJustificationStore(database), evaluatorFor(configuration, clock), clock)
+                .createApp()
+                .start(configuration.port());
         register(configuration, app);
         subscriberFor(configuration, events).subscribe();
     }
@@ -37,12 +43,12 @@ public class Main {
         }
     }
 
-    private static PresenceEvaluator evaluatorFor(Configuration configuration) {
+    private static PresenceEvaluator evaluatorFor(Configuration configuration, Clock clock) {
         return new PresenceEvaluator(
                 new HttpScheduleService(HttpClient.newHttpClient(), configuration.scheduleServiceUrl()),
                 ZoneId.of(configuration.zone()),
                 Duration.ofMinutes(configuration.toleranceMinutes()),
-                Clock.systemUTC()
+                clock
         );
     }
 

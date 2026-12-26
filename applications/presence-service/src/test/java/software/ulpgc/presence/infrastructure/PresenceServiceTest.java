@@ -13,6 +13,7 @@ import software.ulpgc.presence.architecture.domain.PresenceEvaluator;
 import software.ulpgc.presence.architecture.model.*;
 import software.ulpgc.presence.architecture.ports.out.ScheduleService;
 import software.ulpgc.presence.infrastructure.adapters.out.InMemoryEventStore;
+import software.ulpgc.presence.infrastructure.adapters.out.InMemoryJustificationStore;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -32,7 +33,11 @@ import static software.ulpgc.presence.architecture.Attendance.shift;
 class PresenceServiceTest {
     private static final EmployeeId EMPLOYEE = new EmployeeId("U101");
     private static final Period ASSIGNMENT = period("2027-01-04", "2027-01-07");
+    private static final String JANUARY_4 = "?from=2027-01-04&to=2027-01-04";
+    private static final String LATE = "{\"type\":\"LATE_ARRIVAL\",\"date\":\"2027-01-04\",\"start\":\"2027-01-04T08:00:00Z\",\"duration\":\"PT20M\"";
+    private static final String JUSTIFIED_LATE = LATE + ",\"justified\":true,\"justification\":{\"reason\":\"Medical appointment\",\"ts\":\"2027-01-07T12:00:00Z\"}}";
     private final InMemoryEventStore events = new InMemoryEventStore();
+    private final InMemoryJustificationStore justifications = new InMemoryJustificationStore();
     private List<ExpectedShift> shifts = List.of(
             shift("2027-01-04T08:00", "2027-01-04T16:00"),
             shift("2027-01-05T08:00", "2027-01-05T16:00"),
@@ -66,18 +71,75 @@ class PresenceServiceTest {
         record(2, "2027-01-04T16:00", TrackingEvent.Type.OUT);
         assertResponse(200, """
                 {"complete":true,"expected":"PT16H","worked":"PT7H40M","deviation":"PT-8H-20M","days":[\
-                {"date":"2027-01-04","finished":true,"expected":"PT8H","worked":"PT7H40M","deviation":"PT-20M","incidents":[{"type":"LATE_ARRIVAL","date":"2027-01-04","start":"2027-01-04T08:00:00Z","duration":"PT20M"}]},\
-                {"date":"2027-01-05","finished":true,"expected":"PT8H","worked":"PT0S","deviation":"PT-8H","incidents":[{"type":"ABSENCE","date":"2027-01-05","start":"2027-01-05T08:00:00Z","duration":"PT8H"}]}]}""", get("/presence/U101/summary?from=2027-01-04&to=2027-01-05"));
+                {"date":"2027-01-04","finished":true,"expected":"PT8H","worked":"PT7H40M","deviation":"PT-20M","incidents":[{"type":"LATE_ARRIVAL","date":"2027-01-04","start":"2027-01-04T08:00:00Z","duration":"PT20M","justified":false}]},\
+                {"date":"2027-01-05","finished":true,"expected":"PT8H","worked":"PT0S","deviation":"PT-8H","incidents":[{"type":"ABSENCE","date":"2027-01-05","start":"2027-01-05T08:00:00Z","duration":"PT8H","justified":false}]}]}""", get("/presence/U101/summary?from=2027-01-04&to=2027-01-05"));
     }
 
     @Test
     void filtersIncidentsByType() throws Exception {
         record(1, "2027-01-04T08:20", TrackingEvent.Type.IN);
         record(2, "2027-01-04T16:00", TrackingEvent.Type.OUT);
-        String absence = "{\"type\":\"ABSENCE\",\"date\":\"2027-01-05\",\"start\":\"2027-01-05T08:00:00Z\",\"duration\":\"PT8H\"}";
+        String absence = "{\"type\":\"ABSENCE\",\"date\":\"2027-01-05\",\"start\":\"2027-01-05T08:00:00Z\",\"duration\":\"PT8H\",\"justified\":false}";
         assertResponse(200, "{\"complete\":true,\"incidents\":[" + absence + "]}", get("/presence/U101/incidents?from=2027-01-04&to=2027-01-05&type=ABSENCE"));
         assertResponse(200, "{\"complete\":true,\"incidents\":[]}", get("/presence/U101/incidents?from=2027-01-04&to=2027-01-05&type=MISSING_CLOCK_OUT"));
         assertFailure(400, "INVALID_REQUEST", get("/presence/U101/incidents?from=2027-01-04&to=2027-01-05&type=OTHER"));
+    }
+
+    @Test
+    void justifiesAnIncidentWithoutChangingEventsOrHours() throws Exception {
+        recordLateArrival();
+        String eventsBefore = get("/presence/U101/events" + JANUARY_4).body();
+        assertResponse(200, dayWith(LATE + ",\"justified\":false}"), get("/presence/U101/summary" + JANUARY_4));
+        assertResponse(201, JUSTIFIED_LATE, justify(LATE + ",\"reason\":\" Medical appointment \"}"));
+        assertResponse(200, dayWith(JUSTIFIED_LATE), get("/presence/U101/summary" + JANUARY_4));
+        assertEquals(eventsBefore, get("/presence/U101/events" + JANUARY_4).body());
+    }
+
+    @Test
+    void separatesJustifiedIncidentsFromTheOthers() throws Exception {
+        recordLateArrival();
+        justify(LATE + ",\"reason\":\"Medical appointment\"}");
+        String query = "/presence/U101/incidents?from=2027-01-04&to=2027-01-05";
+        String absence = "{\"type\":\"ABSENCE\",\"date\":\"2027-01-05\",\"start\":\"2027-01-05T08:00:00Z\",\"duration\":\"PT8H\",\"justified\":false}";
+        assertResponse(200, "{\"complete\":true,\"incidents\":[" + JUSTIFIED_LATE + "," + absence + "]}", get(query));
+        assertResponse(200, "{\"complete\":true,\"incidents\":[" + JUSTIFIED_LATE + "]}", get(query + "&justified=true"));
+        assertResponse(200, "{\"complete\":true,\"incidents\":[" + absence + "]}", get(query + "&justified=false"));
+        assertResponse(200, "{\"complete\":true,\"incidents\":[]}", get(query + "&justified=true&type=ABSENCE"));
+        assertFailure(400, "INVALID_REQUEST", get(query + "&justified=yes"));
+    }
+
+    @Test
+    void keepsTheOriginalReason() throws Exception {
+        recordLateArrival();
+        justify(LATE + ",\"reason\":\"Medical appointment\"}");
+        assertFailure(409, "INCIDENT_ALREADY_JUSTIFIED", justify(LATE + ",\"reason\":\"Another reason\"}"));
+        assertResponse(200, "{\"complete\":true,\"incidents\":[" + JUSTIFIED_LATE + "]}", get("/presence/U101/incidents" + JANUARY_4));
+    }
+
+    @Test
+    void justifiesOnlyIncidentsThatExist() throws Exception {
+        record(1, "2027-01-04T08:00", TrackingEvent.Type.IN);
+        record(2, "2027-01-04T16:00", TrackingEvent.Type.OUT);
+        assertFailure(404, "INCIDENT_NOT_FOUND", justify(LATE + ",\"reason\":\"Medical appointment\"}"));
+        assertFailure(409, "DATE_OUT_OF_ASSIGNMENT", justify(LATE.replace("2027-01-04", "2027-02-04") + ",\"reason\":\"Medical appointment\"}"));
+    }
+
+    @Test
+    void aJustifiedAbsenceDoesNotCoverTheDelayDiscoveredLater() throws Exception {
+        String absence = "{\"type\":\"ABSENCE\",\"date\":\"2027-01-04\",\"start\":\"2027-01-04T08:00:00Z\",\"duration\":\"PT8H\"";
+        assertEquals(201, justify(absence + ",\"reason\":\"Illness\"}").statusCode());
+        recordLateArrival();
+        assertResponse(200, "{\"complete\":true,\"incidents\":[" + LATE + ",\"justified\":false}]}", get("/presence/U101/incidents" + JANUARY_4));
+        assertEquals(1, justifications.findOf(EMPLOYEE).all().size());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"}", ",\"reason\":\"  \"}", ",\"reason\":null}", ",\"reason\":\"x\",\"type\":\"OTHER\"}", ",\"reason\":\"x\",\"date\":\"+999999999-12-31\"}", ",\"reason\":\"x\",\"duration\":\"long\"}", ""})
+    void rejectsInvalidJustifications(String ending) throws Exception {
+        recordLateArrival();
+        assertFailure(400, "INVALID_REQUEST", justify(LATE + ending));
+        assertFailure(400, "INVALID_REQUEST", justify(LATE + ",\"reason\":\"" + "x".repeat(201) + "\"}"));
+        assertEquals(0, justifications.findOf(EMPLOYEE).all().size());
     }
 
     @Test
@@ -173,6 +235,16 @@ class PresenceServiceTest {
         }
     }
 
+    private void recordLateArrival() {
+        record(1, "2027-01-04T08:20", TrackingEvent.Type.IN);
+        record(2, "2027-01-04T16:00", TrackingEvent.Type.OUT);
+    }
+
+    private String dayWith(String incident) {
+        String hours = "\"expected\":\"PT8H\",\"worked\":\"PT7H40M\",\"deviation\":\"PT-20M\"";
+        return "{\"complete\":true," + hours + ",\"days\":[{\"date\":\"2027-01-04\",\"finished\":true," + hours + ",\"incidents\":[" + incident + "]}]}";
+    }
+
     private void record(int sequence, String ts, TrackingEvent.Type type) {
         events.add(new TrackingEvent(new TrackingEventId("event-" + sequence), EMPLOYEE, new BuildingId("A20"), sequence, at(ts), type, TrackingEvent.Origin.DEVICE));
     }
@@ -192,8 +264,9 @@ class PresenceServiceTest {
     }
 
     private void start(ScheduleService schedules, String now) {
-        PresenceEvaluator evaluator = new PresenceEvaluator(schedules, ZoneId.of("Atlantic/Canary"), Duration.ofMinutes(5), Clock.fixed(at(now), ZoneOffset.UTC));
-        app = new PresenceService("node-test", events, evaluator).createApp().start("127.0.0.1", 0);
+        Clock clock = Clock.fixed(at(now), ZoneOffset.UTC);
+        PresenceEvaluator evaluator = new PresenceEvaluator(schedules, ZoneId.of("Atlantic/Canary"), Duration.ofMinutes(5), clock);
+        app = new PresenceService("node-test", events, justifications, evaluator, clock).createApp().start("127.0.0.1", 0);
     }
 
     private void assertFailure(int status, String error, HttpResponse<String> response) {
@@ -203,6 +276,11 @@ class PresenceServiceTest {
     private void assertResponse(int status, String body, HttpResponse<String> response) {
         assertEquals(body, response.body());
         assertEquals(status, response.statusCode());
+    }
+
+    private HttpResponse<String> justify(String incident) throws Exception {
+        URI uri = URI.create("http://127.0.0.1:" + app.port() + "/presence/U101/justifications");
+        return client.send(HttpRequest.newBuilder(uri).POST(HttpRequest.BodyPublishers.ofString(incident)).build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private HttpResponse<String> get(String path) throws Exception {

@@ -26,7 +26,7 @@ class EventStoreTest {
     private final TrackingEvent exit = event("event-2", "U101", 2);
 
     static Stream<EventStore> stores() {
-        return Stream.of(new InMemoryEventStore(), SqliteEventStore.at(newDatabase()));
+        return Stream.of(new InMemoryEventStore(), new SqliteEventStore(SqliteDatabase.at(newDatabase())));
     }
 
     @ParameterizedTest
@@ -61,8 +61,8 @@ class EventStoreTest {
     @Test
     void sqliteKeepsEventsAfterReopeningTheDatabase() {
         Path database = newDatabase();
-        SqliteEventStore.at(database).add(entry);
-        assertEquals(List.of(entry), SqliteEventStore.at(database).findHistoryOf(EMPLOYEE).events());
+        new SqliteEventStore(SqliteDatabase.at(database)).add(entry);
+        assertEquals(List.of(entry), new SqliteEventStore(SqliteDatabase.at(database)).findHistoryOf(EMPLOYEE).events());
     }
 
     private void assertContradictory(EventRecorder recorder, TrackingEvent event) {

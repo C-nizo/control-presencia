@@ -11,6 +11,7 @@ import software.ulpgc.presence.architecture.operations.RecordEventOperation;
 import software.ulpgc.presence.architecture.ports.in.Operation;
 import software.ulpgc.presence.architecture.ports.out.EventStore;
 import software.ulpgc.presence.infrastructure.adapters.in.ActiveMqEventSubscriber;
+import software.ulpgc.presence.infrastructure.adapters.out.SqliteDatabase;
 import software.ulpgc.presence.infrastructure.adapters.out.SqliteEventStore;
 
 import java.nio.file.Path;
@@ -150,7 +151,7 @@ class EventSubscriptionTest {
     }
 
     private EventStore openStore() {
-        return SqliteEventStore.at(directory.resolve("presence.db"));
+        return new SqliteEventStore(SqliteDatabase.at(directory.resolve("presence.db")));
     }
 
     private EventHistory history() {

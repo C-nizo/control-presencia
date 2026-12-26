@@ -13,13 +13,13 @@ class RequestedPeriod {
 
     static Period in(Input input) {
         try {
-            return new Period(parse(input.require("from")), parse(input.require("to")));
+            return new Period(dateOf(input.require("from")), dateOf(input.require("to")));
         } catch (IllegalArgumentException | DateTimeException e) {
             throw new OperationException(Failure.INVALID_REQUEST);
         }
     }
 
-    private static LocalDate parse(String text) {
+    static LocalDate dateOf(String text) {
         if (text.length() != ISO_LENGTH) throw new IllegalArgumentException("Invalid date");
         return LocalDate.parse(text);
     }

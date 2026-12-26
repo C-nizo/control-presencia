@@ -29,8 +29,8 @@ public class FailureEndPoint {
     private int statusOf(Failure failure) {
         return switch (failure) {
             case INVALID_REQUEST -> 400;
-            case EMPLOYEE_NOT_FOUND -> 404;
-            case NO_ASSIGNED_SCHEDULE, DATE_OUT_OF_ASSIGNMENT, CONTRADICTORY_EVENT -> 409;
+            case EMPLOYEE_NOT_FOUND, INCIDENT_NOT_FOUND -> 404;
+            case NO_ASSIGNED_SCHEDULE, DATE_OUT_OF_ASSIGNMENT, CONTRADICTORY_EVENT, INCIDENT_ALREADY_JUSTIFIED -> 409;
             case SERVICE_UNAVAILABLE -> 503;
         };
     }
