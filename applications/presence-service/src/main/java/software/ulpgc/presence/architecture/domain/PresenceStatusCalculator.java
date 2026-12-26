@@ -6,7 +6,6 @@ import software.ulpgc.presence.architecture.model.Stay;
 import software.ulpgc.presence.architecture.model.Workday;
 
 import java.time.Duration;
-import java.time.Instant;
 import java.util.List;
 
 import static software.ulpgc.presence.architecture.model.PresenceStatus.*;
