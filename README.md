@@ -12,6 +12,7 @@ El proyecto está en construcción. Este documento crece con cada incremento y s
 
 ## Módulos
 
+- `applications/presence-service`: horas trabajadas, estados e incidencias. De momento sólo contiene el dominio.
 - `applications/schedule-service`: horarios, asignaciones y turnos esperados. De momento sólo contiene el dominio.
 - `applications/tracking-service`: servicio web de fichajes. De momento sólo ofrece la comprobación de estado `GET /health`.
 - `message-broker`: configuración de ActiveMQ Classic 6.2.0.
@@ -129,6 +130,120 @@ classDiagram
 
 - Los horarios se asignan a personas, no a grupos.
 - No hay festivos ni excepciones de calendario.
+
+## Cálculo de presencia
+
+El dominio está en `applications/presence-service`, sin HTTP, base de datos ni broker. Compara los fichajes con los turnos esperados.
+
+```mermaid
+classDiagram
+    class EventHistory {
+        <<record>>
+        +with(TrackingEvent) EventHistory
+        +stays() List~Stay~
+        +isComplete() boolean
+    }
+    class TrackingEvent {
+        <<record>>
+        id
+        employee
+        building
+        sequence
+        ts
+        type
+        origin
+    }
+    class Stay {
+        <<record>>
+        entry
+        exit
+    }
+    class PresenceReporter {
+        +report(Period, List~ExpectedShift~, List~Stay~, Instant) PresenceReport
+    }
+    class WorkdayAssembler {
+        +assemble(Period, List~ExpectedShift~, List~Stay~, Instant) List~Workday~
+    }
+    class Workday {
+        <<record>>
+        +expected() Duration
+        +worked() Duration
+        +deviation() Duration
+    }
+    class IncidentDetector {
+        +incidentsIn(Workday) List~Incident~
+    }
+    class IncidentRule {
+        <<interface>>
+        +incidentsIn(Workday) Stream~Incident~
+    }
+    class PresenceStatusCalculator {
+        +statusIn(List~Workday~) PresenceStatus
+    }
+    class LateArrivalRule
+    class EarlyDepartureRule
+    class AbsenceRule
+    class MissingClockOutRule
+    class UnplannedWorkRule
+
+    EventHistory o-- "0..*" TrackingEvent
+    EventHistory ..> Stay : crea
+    PresenceReporter --> WorkdayAssembler
+    PresenceReporter --> IncidentDetector
+    WorkdayAssembler ..> Workday : crea
+    PresenceStatusCalculator ..> Workday
+    Workday o-- "0..*" Stay
+    Workday o-- "0..*" ExpectedShift
+    IncidentDetector o-- "1..*" IncidentRule
+    IncidentRule <|.. LateArrivalRule
+    IncidentRule <|.. EarlyDepartureRule
+    IncidentRule <|.. AbsenceRule
+    IncidentRule <|.. MissingClockOutRule
+    IncidentRule <|.. UnplannedWorkRule
+```
+
+### De los fichajes a las horas
+
+- `EventHistory` ordena los fichajes por su número de secuencia, no por orden de llegada, e ignora los repetidos. Si falta uno, calcula sólo hasta el hueco y lo indica; cuando llega, el resultado se corrige.
+- Cada entrada y su salida forman una estancia (`Stay`). Cuenta entera en la jornada con la que más coincide.
+- Las horas trabajadas son la suma de las estancias cerradas. Una entrada sin salida no suma horas.
+- La desviación es trabajadas menos esperadas. Los totales de un periodo sólo incluyen jornadas terminadas.
+
+| Horario | Fichado | Trabajado | Desviación | Incidencia |
+|---|---|---|---|---|
+| Oficina 08:00–16:00 | 08:20–16:00 | 7 h 40 | −20 min | Retraso |
+| Tienda 09:00–13:00 y 16:00–20:00 | 09:00–13:00 y 16:00–19:30 | 7 h 30 | −30 min | Salida anticipada |
+| Hospital 22:00–06:00 | 21:55–06:05 | 8 h 10 | +10 min | Ninguna |
+| Guardia de 24 h desde las 08:00 | 08:00–08:00 | 24 h | 0 | Ninguna |
+
+### Incidencias
+
+La tolerancia, de 5 minutos en los ejemplos, decide si hay incidencia, pero no cambia las horas. Una diferencia de 5 minutos justos no es incidencia.
+
+| Incidencia | Cuándo aparece |
+|---|---|
+| `LATE_ARRIVAL` | La primera entrada de un turno supera la tolerancia |
+| `EARLY_DEPARTURE` | El turno ha terminado y la última salida fue antes de la tolerancia |
+| `ABSENCE` | El turno ha terminado sin ninguna presencia |
+| `MISSING_CLOCK_OUT` | La jornada ha terminado y sigue sin haber salida |
+| `UNPLANNED_WORK` | Una estancia cerrada no coincide con ningún turno |
+
+Cada incidencia es una clase `IncidentRule`; añadir otra no modifica las existentes.
+
+### Estado actual
+
+| Estado | Significado |
+|---|---|
+| `PRESENT` | Ha entrado y no ha salido |
+| `PENDING_CLOCK_OUT` | Sigue dentro después de terminar su jornada |
+| `LATE` | Su turno ha empezado y aún no ha llegado |
+| `ABSENT` | Se ha ido en mitad del turno, o faltó al último turno terminado hoy |
+| `OFF_DUTY` | Fuera de turno |
+
+### Límites del cálculo
+
+- Una pausa dentro de un turno reduce las horas, pero no genera incidencia.
+- Una entrada sin salida en un día sin turno no genera `MISSING_CLOCK_OUT`.
 
 ## Pruebas
 
